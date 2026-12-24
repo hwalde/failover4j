@@ -83,20 +83,17 @@ mvn -q -pl failover4j-examples exec:java
 
 ## 遇到这些情况，你怎么办？
 
-十六种情况，每种一个文件：可以读，无需密钥就能运行，也可以直接复制。比如：
+先看三个示例。每个都是一个文件，自带讲解，无需密钥就能运行，也可以直接复制：
 
 - [服务商宕机了？](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheProviderIsDown.java)再试一次，切换，等它恢复后再切回来。
 - [你的 API 密钥过期了？](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenYourApiKeyExpired.java)你的用户毫无察觉。那谁来告诉你？
 - [你不喜欢这个答案？](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenYouDoNotLikeTheAnswer.java)拒收它，并告诉下一个模型原因。
-- [你的余额用完了？](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheCreditIsGone.java)看起来像“请求过多”，但等待没有用。
-- [流在一句话中间断了？](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheStreamBreaks.java)你的用户已经读了一半。
-- [谁都没有回答？](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenNobodyAnswers.java)无论如何，不要 `return false`。
 
 ```bash
 mvn -q -pl failover4j-examples exec:java -Dexample=situations.WhenYourApiKeyExpired
 ```
 
-[全部示例，包括 Spring Boot、工具、图片和夜间任务 →](failover4j-examples/README.md)（英文）
+[想找别的？按你的情况或客户端查找 →](failover4j-examples/README.md)（英文）
 
 ## 搭配你现有的技术栈
 

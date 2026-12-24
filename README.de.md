@@ -92,20 +92,17 @@ mvn -q -pl failover4j-examples exec:java
 
 ## Was machst du, wenn …?
 
-Sechzehn Situationen, jede in einer Datei, die du lesen, ohne Schlüssel starten und kopieren kannst. Zum Beispiel:
+Drei Beispiele für den Anfang. Jedes ist eine Datei, die sich selbst erklärt, ohne Schlüssel läuft und die du kopieren kannst:
 
 - [… der Anbieter ausfällt?](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheProviderIsDown.java) Noch einmal versuchen, wechseln und zurückkommen, wenn es vorbei ist.
 - [… dein API-Key abgelaufen ist?](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenYourApiKeyExpired.java) Deine Nutzer merken nichts. Wer sagt es dann dir?
 - [… dir die Antwort nicht gefällt?](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenYouDoNotLikeTheAnswer.java) Ablehnen und dem nächsten Modell sagen, warum.
-- [… dein Guthaben leer ist?](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheCreditIsGone.java) Sieht aus wie „zu viele Anfragen“, aber Warten hilft nicht.
-- [… der Stream mitten im Satz abreißt?](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheStreamBreaks.java) Dein Nutzer hat die Hälfte schon gelesen.
-- [… niemand antwortet?](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenNobodyAnswers.java) Was auch immer du tust: kein `return false`.
 
 ```bash
 mvn -q -pl failover4j-examples exec:java -Dexample=situations.WhenYourApiKeyExpired
 ```
 
-[Alle Beispiele, auch für Spring Boot, Tools, Bilder und Nachtjobs (englisch) →](failover4j-examples/README.md)
+[Etwas anderes? Finde deine Situation oder deinen Client (englisch) →](failover4j-examples/README.md)
 
 ## Mit dem, was du schon hast
 
