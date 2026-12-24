@@ -1,0 +1,240 @@
+package de.entwicklertraining.failover4j.springai;
+
+import de.entwicklertraining.failover4j.Attempt;
+import de.entwicklertraining.failover4j.Failover;
+import de.entwicklertraining.failover4j.UnusableAnswerException;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.DefaultToolCallingChatOptions;
+import org.springframework.ai.model.tool.StructuredOutputChatOptions;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.FluxSink;
+import reactor.util.context.ContextView;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.function.Consumer;
+
+/**
+ * A Spring AI {@link ChatModel} that asks the next model when one fails. Use it wherever you use a {@code ChatModel}
+ * today, for example in a {@code ChatClient}:
+ *
+ * <pre>{@code
+ * ChatClient chat = ChatClient.create(FailoverChatModel.of(openAi, anthropic));
+ * }</pre>
+ *
+ * <p>Every model keeps its own default options. What you set per request (temperature, tools, and so on) is applied on
+ * top for whichever model is asked. The model name is the exception: the route decides about it, because
+ * {@code gpt-6} means nothing to Anthropic.
+ *
+ * <p>Streaming switches until the first piece of the answer has arrived. After that nobody can take over.
+ */
+public final class FailoverChatModel implements ChatModel {
+
+    /** In the metadata of every response: the name of the route that answered. */
+    public static final String ROUTE = "failover4j.route";
+
+    private final Failover<ChatModel> models;
+    private final Consumer<ChatResponse> check;
+
+    private FailoverChatModel(Failover<ChatModel> models, Consumer<ChatResponse> check) {
+        this.models = Objects.requireNonNull(models, "models");
+        this.check = check;
+    }
+
+    /** Models in order of preference, with default settings. Routes are named after the model. */
+    public static FailoverChatModel of(ChatModel first, ChatModel... others) {
+        Failover.Builder<ChatModel> builder = Failover.builder();
+        List<String> names = new ArrayList<>();
+        List<ChatModel> all = new ArrayList<>(List.of(first));
+        all.addAll(List.of(others));
+        for (ChatModel model : all) {
+            String base = nameOf(model);
+            String name = base;
+            for (int i = 2; names.contains(name); i++) name = base + "#" + i;
+            names.add(name);
+            builder.route(name, model);
+        }
+        return of(builder.build());
+    }
+
+    /** With settings of your own: {@code of(Failover.<ChatModel>builder().route("gpt", gpt)....build())}. */
+    public static FailoverChatModel of(Failover<ChatModel> models) {
+        return new FailoverChatModel(models, response -> { });
+    }
+
+    /**
+     * Looks at every complete response. Throw an {@link UnusableAnswerException} to reject it and ask the next model.
+     * Empty and refused answers are rejected anyway. Does not apply to streams, because the user has already seen them.
+     */
+    public FailoverChatModel withCheck(Consumer<ChatResponse> check) {
+        return new FailoverChatModel(models, this.check.andThen(check));
+    }
+
+    /** For health pages and for blocking or resetting a route. */
+    public Failover<ChatModel> failover() {
+        return models;
+    }
+
+    @Override
+    public ChatResponse call(Prompt prompt) {
+        return models.call((model, attempt) -> {
+            ChatResponse response = model.call(adapt(prompt, model));
+            requireContent(response);
+            check.accept(response);
+            reportTokens(response, attempt);
+            return ChatResponse.builder().from(response).metadata(ROUTE, attempt.route()).build();
+        });
+    }
+
+    @Override
+    public Flux<ChatResponse> stream(Prompt prompt) {
+        return Flux.deferContextual(context -> Flux.create(sink -> {
+            CompletableFuture<Boolean> answer = models.callAsync((model, attempt) -> {
+                new Relay(sink, attempt).run(model.stream(adapt(prompt, model)), context);
+                return true;
+            });
+            sink.onDispose(() -> answer.cancel(true));
+            answer.whenComplete((done, error) -> {
+                if (error == null) sink.complete();
+                else sink.error(error instanceof CompletionException && error.getCause() != null ? error.getCause() : error);
+            });
+        }));
+    }
+
+    /** Neutral on purpose: whatever is set in the options of a request then comes from you and not from a default. */
+    @Override
+    public ChatOptions getOptions() {
+        return DefaultToolCallingChatOptions.builder().build();
+    }
+
+    @Override
+    public String toString() {
+        return "FailoverChatModel" + models.toString().substring("Failover".length());
+    }
+
+    // ---- request ----
+
+    /** Every provider has its own options class. Hands each of them the options it understands. */
+    private static Prompt adapt(Prompt prompt, ChatModel model) {
+        ChatOptions wanted = prompt.getOptions();
+        ChatOptions defaults = model.getOptions();
+        if (wanted == null || defaults == null) return prompt;
+
+        ChatOptions.Builder<?> options = defaults.mutate();
+        if (wanted.getClass() == defaults.getClass()) {
+            options.combineWith(wanted.mutate());
+        } else {
+            options.combineWith(portable(wanted));
+            if (wanted instanceof StructuredOutputChatOptions structured && structured.getOutputSchema() != null
+                    && options instanceof StructuredOutputChatOptions.Builder<?> target) {
+                target.outputSchema(structured.getOutputSchema());
+            }
+        }
+        options.model(defaults.getModel());
+        return prompt.mutate().chatOptions(options.build()).build();
+    }
+
+    private static ChatOptions.Builder<?> portable(ChatOptions wanted) {
+        ToolCallingChatOptions.Builder<?> portable = DefaultToolCallingChatOptions.builder();
+        portable.temperature(wanted.getTemperature())
+                .maxTokens(wanted.getMaxTokens())
+                .topP(wanted.getTopP())
+                .topK(wanted.getTopK())
+                .stopSequences(wanted.getStopSequences())
+                .frequencyPenalty(wanted.getFrequencyPenalty())
+                .presencePenalty(wanted.getPresencePenalty());
+        if (wanted instanceof ToolCallingChatOptions tools) {
+            portable.toolCallbacks(tools.getToolCallbacks()).toolContext(tools.getToolContext());
+        }
+        return portable;
+    }
+
+    // ---- response ----
+
+    private static void requireContent(ChatResponse response) {
+        Generation generation = response == null ? null : response.getResult();
+        if (generation == null) throw new UnusableAnswerException("the response contained no answer");
+        if (hasContent(generation)) return;
+
+        String reason = String.valueOf(generation.getMetadata().getFinishReason()).toLowerCase(Locale.ROOT);
+        if (generation.getOutput().getMetadata().get("refusal") instanceof String refusal && !refusal.isBlank()) {
+            throw UnusableAnswerException.refusal(refusal);
+        }
+        if (reason.contains("content_filter") || reason.contains("refusal") || reason.contains("safety")) {
+            throw UnusableAnswerException.refusal("the model refused to answer (finish reason: " + reason + ")");
+        }
+        throw new UnusableAnswerException(reason.contains("length") || reason.contains("max_tokens")
+                ? "the answer was empty because the model used up all output tokens before writing it. Raise maxTokens"
+                : "the answer was empty (finish reason: " + reason + ")");
+    }
+
+    private static boolean hasContent(Generation generation) {
+        AssistantMessage message = generation.getOutput();
+        return message.getText() != null && !message.getText().isBlank()
+                || message.hasToolCalls()
+                || !message.getMedia().isEmpty();
+    }
+
+    private static void reportTokens(ChatResponse response, Attempt attempt) {
+        if (response.getMetadata().getUsage() != null && response.getMetadata().getUsage().getCompletionTokens() != null) {
+            attempt.outputTokens(response.getMetadata().getUsage().getCompletionTokens());
+        }
+    }
+
+    private static String nameOf(ChatModel model) {
+        ChatOptions options = model.getOptions();
+        String name = options == null ? null : options.getModel();
+        return name == null || name.isBlank() ? model.getClass().getSimpleName() : name;
+    }
+
+    /** Passes a stream on. Holds back everything before the first piece of content, in case the next model has to do it. */
+    private static final class Relay {
+        private final FluxSink<ChatResponse> sink;
+        private final Attempt attempt;
+        private final List<ChatResponse> held = new ArrayList<>();
+        private boolean begun;
+
+        Relay(FluxSink<ChatResponse> sink, Attempt attempt) {
+            this.sink = sink;
+            this.attempt = attempt;
+        }
+
+        void run(Flux<ChatResponse> stream, ContextView context) {
+            stream.doOnNext(this::next).contextWrite(context).blockLast();
+            if (!begun) requireContent(held.isEmpty() ? null : held.get(held.size() - 1));
+        }
+
+        private void next(ChatResponse chunk) {
+            reportTokens(chunk, attempt);
+            if (!begun && !isBeginning(chunk)) {
+                held.add(chunk);
+                return;
+            }
+            if (!begun) {
+                attempt.commit();
+                begun = true;
+                held.forEach(sink::next);
+            }
+            sink.next(chunk);
+        }
+
+        private static boolean isBeginning(ChatResponse chunk) {
+            return chunk.getResults().stream().anyMatch(generation -> {
+                String text = generation.getOutput().getText();
+                return text != null && !text.isEmpty() || hasContent(generation)
+                        || generation.getOutput().getMetadata().get("reasoningContent") instanceof String thought
+                        && !thought.isEmpty();
+            });
+        }
+    }
+}

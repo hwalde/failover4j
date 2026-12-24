@@ -1,0 +1,196 @@
+package de.entwicklertraining.failover4j;
+
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.nio.file.FileSystemException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
+
+/**
+ * Finds out what an exception means, whichever SDK it comes from. No SDK is a dependency: {@link ErrorDetails} reads
+ * what they all have in common, and the wording of the providers does the rest.
+ *
+ * <p>The order matters. The text is more precise than the status: a 429 can mean "wait a second" or "your money is
+ * gone", and a 400 "invalid API key" or "conversation too long".
+ */
+final class Classifier {
+
+    private static final Pattern CONTEXT = any(
+            "context_length_exceeded", "context length", "context window", "maximum context", "context_window",
+            "prompt is too long", "prompt_too_long", "input is too long", "input length and", "exceeds the maximum number of tokens",
+            "input token count", "request_too_large", "reduce the length of the messages");
+
+    private static final Pattern REFUSED = any(
+            "content_filter", "content_policy", "misalignment_policy_violation",
+            "\"refusal\"", "content management policy", "content policy", "prohibited_content",
+            "responsibleaipolicyviolation", "requires moderation", "input was flagged", "guardrail_intervened",
+            "output blocked by content filtering");
+
+    private static final Pattern ACCOUNT = any(
+            "insufficient_quota", "insufficient balance", "insufficient credits", "insufficient_balance",
+            "credit balance is too low", "requires more credits", "billing_hard_limit", "billing_error",
+            "billing hard limit", "\"billing_", "payment_required", "credit_balance_exhausted", "no credits remaining",
+            "out of credits", "key limit exceeded", "monthly limit", "spending limit", "spend limit", "spend_limit",
+            "usage_limit_exceeded", "usage limits", "invalid api key", "invalid_api_key", "incorrect api key", "api key not valid", "valid api key",
+            "api_key_invalid", "invalid x-api-key", "authentication_error", "no auth credentials",
+            "user not found", "unsupported_country_region_territory", "user location is not supported",
+            "account is not active", "account_deactivated", "prepayment credits are depleted");
+
+    private static final Pattern MODEL = any(
+            "model_not_found", "not a valid model id", "no endpoints found", "no allowed providers",
+            "model_decommissioned", "deploymentnotfound", "model does not exist",
+            "invalid_model", "unknown model", "blocked by guardrail", "has been retired", "no longer available", "invalid model id",
+            "model identifier is invalid", "on-demand throughput isn");
+
+    private static final Pattern RATE = any(
+            "rate limit", "rate_limit", "ratelimit", "too many requests", "too many tokens", "throttlingexception",
+            "resource_exhausted");
+
+    private static final Pattern OVERLOADED = any(
+            "overloaded", "service unavailable", "server_error", "api_error", "internal server error", "bad gateway",
+            "temporarily unavailable", "engine is currently", "upstream error", "provider returned error",
+            "connection reset", "connection refused", "connection closed", "stream ended without");
+
+    private static final Pattern NOT_CONNECTED = any("connect timed out", "connection timed out", "connect timeout");
+
+    private static final Pattern TIMED_OUT = any("timed out", "timeout");
+
+    private Classifier() {
+    }
+
+    static Failure classify(Throwable error) {
+        List<Throwable> chain = chain(error);
+        FailureKind own = ourOwn(chain);
+        if (own != null) return new Failure(own, null, message(error, chain), null, error);
+
+        ErrorDetails details = ErrorDetails.of(chain);
+        FailureKind kind = details.status() != null && details.status() >= 400
+                ? byStatus(details.status(), details.text())
+                : withoutStatus(chain, details.text());
+        return new Failure(kind, details.status(), message(error, chain), details.retryAfter(), error);
+    }
+
+    private static FailureKind ourOwn(List<Throwable> chain) {
+        for (Throwable error : chain) {
+            if (error instanceof UnusableAnswerException unusable) {
+                return unusable.isRefusal() ? FailureKind.REFUSED : FailureKind.UNUSABLE;
+            }
+            if (error instanceof AttemptTimeoutException) return FailureKind.TIMEOUT;
+            if (error instanceof AllRoutesFailedException) return FailureKind.UNAVAILABLE;   // a failover in a failover
+            if (error instanceof CancellationException || error instanceof InterruptedException) {
+                return FailureKind.CANCELLED;
+            }
+        }
+        return null;
+    }
+
+    private static FailureKind byStatus(int status, String text) {
+        if (status < 500) {
+            if (status != 429 && CONTEXT.matcher(text).find()) return FailureKind.CONTEXT_TOO_LONG;
+            if (status != 429 && REFUSED.matcher(text).find()) return FailureKind.REFUSED;
+            if (ACCOUNT.matcher(text).find()) return FailureKind.ACCOUNT;
+            if (status != 429 && MODEL.matcher(text).find()) return FailureKind.MODEL_NOT_FOUND;
+        }
+        return switch (status) {
+            case 401, 402, 403 -> FailureKind.ACCOUNT;
+            case 404, 410 -> FailureKind.MODEL_NOT_FOUND;
+            case 408, 504, 524 -> FailureKind.TIMEOUT;
+            case 409, 424, 425 -> FailureKind.UNAVAILABLE;
+            case 413 -> FailureKind.CONTEXT_TOO_LONG;
+            case 429 -> FailureKind.RATE_LIMITED;
+            default -> status >= 500 ? FailureKind.UNAVAILABLE : FailureKind.BAD_REQUEST;
+        };
+    }
+
+    private static FailureKind withoutStatus(List<Throwable> chain, String text) {
+        FailureKind byType = byType(chain);
+        if (byType == FailureKind.UNUSABLE || byType == FailureKind.BAD_REQUEST) return byType;
+        if (CONTEXT.matcher(text).find()) return FailureKind.CONTEXT_TOO_LONG;
+        if (REFUSED.matcher(text).find()) return FailureKind.REFUSED;
+        if (ACCOUNT.matcher(text).find()) return FailureKind.ACCOUNT;
+        if (MODEL.matcher(text).find()) return FailureKind.MODEL_NOT_FOUND;
+        if (RATE.matcher(text).find()) return FailureKind.RATE_LIMITED;
+        if (NOT_CONNECTED.matcher(text).find()) return FailureKind.UNAVAILABLE;
+        // Some SDKs stop a slow request by closing the socket: "Request timed out after 60s", caused by "Socket closed".
+        if (byType == FailureKind.UNAVAILABLE && TIMED_OUT.matcher(text).find()) return FailureKind.TIMEOUT;
+        if (byType != null) return byType;
+        if (OVERLOADED.matcher(text).find()) return FailureKind.UNAVAILABLE;
+        if (TIMED_OUT.matcher(text).find()) return FailureKind.TIMEOUT;
+        return FailureKind.UNKNOWN;
+    }
+
+    /** From the inside out: the innermost exception is the cause, the outer ones often only say "Request failed". */
+    private static FailureKind byType(List<Throwable> chain) {
+        for (int i = chain.size() - 1; i >= 0; i--) {
+            FailureKind kind = byType(chain.get(i));
+            if (kind != null) return kind;
+        }
+        return null;
+    }
+
+    private static FailureKind byType(Throwable error) {
+        String name = error.getClass().getName();
+        String simple = error.getClass().getSimpleName();
+        // The answer was supposed to be JSON. Before IOException, because Jackson 2 extends it.
+        if (name.startsWith("com.fasterxml.jackson.") || name.startsWith("tools.jackson.")
+                || name.startsWith("com.google.gson.") || name.startsWith("jakarta.json.")
+                || name.equals("org.json.JSONException")) {
+            return FailureKind.UNUSABLE;
+        }
+        if (simple.startsWith("RateLimit") || simple.startsWith("Throttling")) return FailureKind.RATE_LIMITED;
+        if (simple.startsWith("Authentication") || simple.startsWith("AccessDenied")) return FailureKind.ACCOUNT;
+        if (simple.equals("ModelNotFoundException")) return FailureKind.MODEL_NOT_FOUND;
+        if (simple.equals("ContentFilteredException")) return FailureKind.REFUSED;
+        if (simple.equals("TransientAiException") || simple.equals("InternalServerException")) {
+            return FailureKind.UNAVAILABLE;
+        }
+        if (error instanceof TimeoutException || error instanceof InterruptedIOException || simple.contains("Timeout")) {
+            // api-base wraps the real error in a "Maximum retries exhausted" timeout. That one has a cause and was
+            // looked at first.
+            return FailureKind.TIMEOUT;
+        }
+        if (error instanceof FileNotFoundException || error instanceof FileSystemException) return FailureKind.BAD_REQUEST;
+        if (error instanceof IOException || simple.endsWith("IoException")) return FailureKind.UNAVAILABLE;
+        if (name.startsWith("java.nio.channels.")) return FailureKind.UNAVAILABLE;   // unknown host, closed channel
+        if (isProgrammingError(error)) return FailureKind.BAD_REQUEST;
+        return null;
+    }
+
+    /** Asking another provider does not repair a NullPointerException. */
+    private static boolean isProgrammingError(Throwable error) {
+        return error instanceof NullPointerException || error instanceof ClassCastException
+                || error instanceof IllegalArgumentException || error instanceof IllegalStateException
+                || error instanceof IndexOutOfBoundsException || error instanceof UnsupportedOperationException
+                || error instanceof ArithmeticException || error instanceof ReflectiveOperationException;
+    }
+
+    /** The outermost message, plus the innermost one if it says more: "Request failed: Read timed out". */
+    private static String message(Throwable error, List<Throwable> chain) {
+        String outer = describe(error);
+        String inner = describe(chain.get(chain.size() - 1));
+        return outer.contains(inner) || inner.contains(outer) && outer.length() > 0
+                ? (outer.length() >= inner.length() ? outer : inner)
+                : outer + ": " + inner;
+    }
+
+    private static String describe(Throwable error) {
+        String message = error.getMessage();
+        return message == null || message.isBlank() ? error.getClass().getSimpleName() : message;
+    }
+
+    static List<Throwable> chain(Throwable error) {
+        List<Throwable> chain = new ArrayList<>();
+        for (Throwable e = error; e != null && !chain.contains(e) && chain.size() < 20; e = e.getCause()) chain.add(e);
+        return chain;
+    }
+
+    private static Pattern any(String... phrases) {
+        StringBuilder regex = new StringBuilder();
+        for (String phrase : phrases) regex.append(regex.isEmpty() ? "" : "|").append(Pattern.quote(phrase));
+        return Pattern.compile(regex.toString());
+    }
+}

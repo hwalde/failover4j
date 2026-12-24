@@ -1,0 +1,29 @@
+package de.entwicklertraining.failover4j;
+
+import java.time.Instant;
+import java.util.Objects;
+
+/**
+ * Why a route is left out for a while.
+ *
+ * @param kind   the failure behind it
+ * @param reason the message of the failure
+ * @param since  when it began
+ * @param until  when the route may be asked again
+ * @param level  1 for the first block, higher if the route kept failing. Every level doubles the cooldown
+ * @param strict true if asking earlier is pointless: the provider named the time itself, a human has to act, or you
+ *               blocked the route by hand. Other blocks are only a preference: if no other route is left, the route
+ *               is asked anyway
+ */
+public record Block(FailureKind kind, String reason, Instant since, Instant until, int level, boolean strict) {
+
+    public Block {
+        Objects.requireNonNull(kind, "kind");
+        Objects.requireNonNull(since, "since");
+        Objects.requireNonNull(until, "until");
+    }
+
+    public boolean isActive(Instant now) {
+        return now.isBefore(until);
+    }
+}

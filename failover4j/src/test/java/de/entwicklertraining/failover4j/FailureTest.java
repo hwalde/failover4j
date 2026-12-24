@@ -1,0 +1,218 @@
+package de.entwicklertraining.failover4j;
+
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+import java.io.IOException;
+import java.net.ConnectException;
+import java.net.InetSocketAddress;
+import java.net.SocketTimeoutException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
+
+import static de.entwicklertraining.failover4j.FailoverTest.http;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** What the providers really say, and what it means. */
+class FailureTest {
+
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource(quoteCharacter = '`', delimiter = '|', textBlock = """
+            # OpenAI
+            429 | Rate limit reached for requests                                                     | RATE_LIMITED
+            429 | {"error":{"message":"You exceeded your current quota","code":"insufficient_quota"}} | ACCOUNT
+            429 | {"error":{"code":"organization_usage_limit_exceeded"}}                              | ACCOUNT
+            429 | You have no credits remaining.                                                       | ACCOUNT
+            401 | Incorrect API key provided                                                          | ACCOUNT
+            403 | {"error":{"code":"unsupported_country_region_territory"}}                           | ACCOUNT
+            404 | {"error":{"code":"model_not_found"}}                                                | MODEL_NOT_FOUND
+            400 | {"error":{"code":"context_length_exceeded"}}                                        | CONTEXT_TOO_LONG
+            400 | {"error":{"code":"content_policy_violation"}}                                       | REFUSED
+            400 | Unsupported parameter: 'max_tokens' is not supported with this model                | BAD_REQUEST
+            503 | {"error":{"code":"server_is_overloaded"}}                                           | UNAVAILABLE
+            # Anthropic
+            429 | {"type":"error","error":{"type":"rate_limit_error"}}                                | RATE_LIMITED
+            429 | {"error":{"type":"rate_limit_error","details":{"error_code":"enforced_spend_limit_reached"}}} | ACCOUNT
+            400 | Your credit balance is too low to access the Anthropic API                          | ACCOUNT
+            400 | You have reached your specified API usage limits                                    | ACCOUNT
+            404 | {"error":{"type":"not_found_error","message":"model: claude-3 was not found"}}      | MODEL_NOT_FOUND
+            400 | prompt is too long: 210000 tokens > 200000 maximum                                  | CONTEXT_TOO_LONG
+            413 | {"error":{"type":"request_too_large"}}                                              | CONTEXT_TOO_LONG
+            400 | Output blocked by content filtering policy                                          | REFUSED
+            529 | {"error":{"type":"overloaded_error"}}                                               | UNAVAILABLE
+            # Gemini: the limit per minute sounds like an empty wallet, but is none
+            429 | You exceeded your current quota, please check your plan and billing details. Please retry in 30.5s. RESOURCE_EXHAUSTED | RATE_LIMITED
+            402 | Your prepayment credits are depleted                                                | ACCOUNT
+            400 | API key not valid. Please pass a valid API key.                                     | ACCOUNT
+            400 | Please pass a valid API key                                                         | ACCOUNT
+            400 | User location is not supported for the API use                                      | ACCOUNT
+            400 | The input token count (2000000) exceeds the maximum number of tokens allowed (1048576). | CONTEXT_TOO_LONG
+            503 | The model is overloaded. UNAVAILABLE                                                | UNAVAILABLE
+            # Mistral
+            400 | {"object":"error","message":"Invalid model: x","type":"invalid_model","code":"1500"} | MODEL_NOT_FOUND
+            400 | {"object":"error","type":"invalid_request_prompt_too_long","code":"3059"}           | CONTEXT_TOO_LONG
+            # DeepSeek
+            402 | Insufficient Balance                                                                | ACCOUNT
+            422 | Invalid parameters                                                                  | BAD_REQUEST
+            # OpenRouter
+            400 | foo/bar is not a valid model ID                                                     | MODEL_NOT_FOUND
+            404 | No endpoints found supporting your data region                                      | MODEL_NOT_FOUND
+            403 | Key limit exceeded (monthly limit)                                                  | ACCOUNT
+            403 | {"error":{"code":403,"metadata":{"error_type":"refusal"}}}                          | REFUSED
+            429 | Rate limit exceeded: free-models-per-day                                            | RATE_LIMITED
+            502 | Provider returned error                                                             | UNAVAILABLE
+            # Azure and Bedrock
+            404 | {"error":{"code":"DeploymentNotFound"}}                                             | MODEL_NOT_FOUND
+            400 | {"error":{"innererror":{"code":"ResponsibleAIPolicyViolation"}}}                    | REFUSED
+            429 | Too many tokens, please wait before trying again                                    | RATE_LIMITED
+            400 | Input is too long for requested model                                               | CONTEXT_TOO_LONG
+            424 | The model returned an error                                                         | UNAVAILABLE
+            """)
+    void understandsTheProviders(int status, String body, FailureKind expected) {
+        assertThat(Failure.of(http(status, body)).kind()).isEqualTo(expected);
+        // Many libraries only keep the text: Spring AI's retry handler, api-base, and everybody's own HTTP client.
+        assertThat(Failure.of(new RuntimeException(status + " - " + body)).kind()).isEqualTo(expected);
+        assertThat(Failure.of(new RuntimeException("Unexpected HTTP status " + status + " - " + body)).kind()).isEqualTo(expected);
+    }
+
+    @Test
+    void understandsWhatHappensWithoutAResponse() {
+        assertThat(kind(new ConnectException("Connection refused"))).isEqualTo(FailureKind.UNAVAILABLE);
+        assertThat(kind(new HttpConnectTimeoutException("HTTP connect timed out"))).isEqualTo(FailureKind.UNAVAILABLE);
+        assertThat(kind(new SocketTimeoutException("Read timed out"))).isEqualTo(FailureKind.TIMEOUT);
+        assertThat(kind(new CompletionException(new RuntimeException("Request failed", new SocketTimeoutException("timeout")))))
+                .isEqualTo(FailureKind.TIMEOUT);
+        assertThat(kind(new SocketTimeoutException("Connect timed out"))).isEqualTo(FailureKind.UNAVAILABLE);
+        assertThat(kind(new RuntimeException("Request timed out after 60s", new java.net.SocketException("Socket closed"))))
+                .isEqualTo(FailureKind.TIMEOUT);
+        assertThat(kind(new IOException("Connection reset"))).isEqualTo(FailureKind.UNAVAILABLE);
+        ConnectException unknownHost = new ConnectException();
+        unknownHost.initCause(new java.nio.channels.UnresolvedAddressException());   // an IllegalArgumentException!
+        assertThat(kind(unknownHost)).isEqualTo(FailureKind.UNAVAILABLE);
+        assertThat(kind(new CancellationException())).isEqualTo(FailureKind.CANCELLED);
+        assertThat(kind(new RuntimeException("Maximum retries exhausted", http(429, "Rate limit")))).isEqualTo(FailureKind.RATE_LIMITED);
+    }
+
+    @Test
+    void yourOwnBugsAreNotTheProvidersFault() {
+        assertThat(kind(new NullPointerException())).isEqualTo(FailureKind.BAD_REQUEST);
+        assertThat(kind(new IllegalArgumentException("temperature must be positive"))).isEqualTo(FailureKind.BAD_REQUEST);
+        assertThat(kind(new RuntimeException("something strange"))).isEqualTo(FailureKind.UNKNOWN);
+    }
+
+    private static FailureKind kind(Throwable error) {
+        return Failure.of(error).kind();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '`', textBlock = """
+            Retry-After    | 20    | 20000
+            retry-after    | 1.5   | 1500
+            retry-after-ms | 250   | 250
+            Retry-After    | soon  |
+            Retry-After    | 0     |
+            """)
+    void readsHowLongToWaitFromHeaders(String header, String value, Long millis) {
+        assertThat(Failure.of(http(429, "", header, value)).retryAfter())
+                .isEqualTo(millis == null ? null : Duration.ofMillis(millis));
+    }
+
+    @Test
+    void readsDatesToo() {
+        String date = DateTimeFormatter.RFC_1123_DATE_TIME.format(ZonedDateTime.now(ZoneOffset.UTC).plusSeconds(60));
+        assertThat(Failure.of(http(503, "", "Retry-After", date)).retryAfter())
+                .isBetween(Duration.ofSeconds(55), Duration.ofSeconds(61));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '`', textBlock = """
+            {"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"37s"}]}} | 37000
+            Rate limit reached. Please try again in 6m0s.    | 360000
+            Rate limit reached. Please try again in 1.5s.    | 1500
+            Rate limit reached. Please try again in 20ms.    | 20
+            Please retry in 30.5s.                           | 30500
+            Please retry after 7 seconds.                    | 7000
+            Rate limit reached.                              |
+            """)
+    void readsHowLongToWaitFromTheText(String body, Long millis) {
+        assertThat(Failure.of(http(429, body)).retryAfter()).isEqualTo(millis == null ? null : Duration.ofMillis(millis));
+    }
+
+    /** The shapes of other people's exceptions. */
+    public static class SpringLike extends RuntimeException {
+        public record Status(int value) { }
+
+        public Status getStatusCode() { return new Status(429); }
+
+        public String getResponseBodyAsString() { return "{\"error\":{\"code\":\"insufficient_quota\"}}"; }
+
+        public Map<String, java.util.List<String>> getResponseHeaders() {
+            return Map.of("retry-after", java.util.List.of("3"));
+        }
+    }
+
+    @Test
+    void readsExceptionsItHasNeverSeen() {
+        Failure failure = Failure.of(new RuntimeException("Request failed", new SpringLike()));
+        assertThat(failure.kind()).isEqualTo(FailureKind.ACCOUNT);
+        assertThat(failure.status()).isEqualTo(429);
+        assertThat(failure.retryAfter()).isEqualTo(Duration.ofSeconds(3));
+    }
+
+    @Test
+    void theMessageIsShortAndSaysWhatHappened() {
+        Failure failure = Failure.of(new RuntimeException("Request failed", new SocketTimeoutException("Read timed out")));
+        assertThat(failure).hasToString("TIMEOUT: Request failed: Read timed out");
+        assertThat(Failure.of(http(500, "<html>" + "x".repeat(5000))).message()).hasSizeLessThanOrEqualTo(300);
+    }
+
+    @Test
+    void checksResponsesOfThePlainHttpClient() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        Map<String, String> bodies = Map.of(
+                "/200/fine", "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"an \\\"error\\\":{\"}}]}",
+                "/200/top", "{\"error\":{\"code\":502,\"message\":\"Provider returned error\"},\"user_id\":\"u\"}",
+                "/200/choice", "{\"id\":\"1\",\"choices\":[{\"finish_reason\":\"error\",\"error\":{\"code\":502,\"message\":\"x\"}}]}",
+                "/429/limit", "slow down");
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            byte[] body = bodies.get(path).getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Retry-After", "5");
+            exchange.sendResponseHeaders(Integer.parseInt(path.substring(1, 4)), body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            HttpRequest.Builder request = HttpRequest.newBuilder();
+            assertThat(HttpFailureException.check(client.send(request.uri(URI.create(base + "/200/fine")).build(),
+                    HttpResponse.BodyHandlers.ofString())).statusCode()).isEqualTo(200);
+            for (String path : new String[]{"/200/top", "/200/choice"}) {
+                var response = client.send(request.uri(URI.create(base + path)).build(), HttpResponse.BodyHandlers.ofString());
+                assertThatThrownBy(() -> HttpFailureException.check(response))
+                        .satisfies(e -> assertThat(kind(e)).isEqualTo(FailureKind.UNAVAILABLE));
+            }
+            var limit = client.send(request.uri(URI.create(base + "/429/limit")).build(), HttpResponse.BodyHandlers.ofString());
+            assertThatThrownBy(() -> HttpFailureException.check(limit)).satisfies(e -> assertThat(Failure.of(e))
+                    .extracting(Failure::kind, Failure::retryAfter)
+                    .containsExactly(FailureKind.RATE_LIMITED, Duration.ofSeconds(5)));
+        } finally {
+            server.stop(0);
+        }
+    }
+}
