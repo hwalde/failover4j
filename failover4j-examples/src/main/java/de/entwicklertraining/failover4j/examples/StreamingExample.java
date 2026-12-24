@@ -68,8 +68,8 @@ public class StreamingExample {
                 if (!line.startsWith("data: ") || line.equals("data: [DONE]")) continue;
                 JSONObject chunk = new JSONObject(line.substring(6));
                 // The status was 200, but the provider can still fail while it is writing. Then the error is in here.
-                if (chunk.has("error")) {
-                    JSONObject error = chunk.getJSONObject("error");
+                JSONObject error = chunk.optJSONObject("error");
+                if (error != null) {
                     throw new HttpFailureException(error.optInt("code", 500), error.toString(), null);
                 }
                 JSONArray choices = chunk.optJSONArray("choices");

@@ -1,5 +1,6 @@
 package de.entwicklertraining.failover4j.examples.situations;
 
+import de.entwicklertraining.failover4j.AllRoutesFailedException;
 import de.entwicklertraining.failover4j.Failover;
 import de.entwicklertraining.failover4j.UnusableAnswerException;
 
@@ -32,8 +33,7 @@ public class WhenTheAnswerIsBoring {
             System.out.println(model + " wrote: " + answer);
 
             // Ask for a clear YES or NO first, that is easy to check. And give the judge a rule, not just "is it good?".
-            String verdict = judges.call(judge -> judge(judge,
-                    "Could any other flower shop use this slogan as well? Then say NO and why, otherwise YES: " + answer));
+            String verdict = verdict(judges, answer);
             System.out.println("the judge said: " + verdict);
 
             // The reason of the judge is the feedback for the next writer.
@@ -43,6 +43,17 @@ public class WhenTheAnswerIsBoring {
 
         System.out.println("result: " + slogan);
         // Do not be too strict. If the judge always says no, you pay for every model and have nothing in the end.
+    }
+
+    private static String verdict(Failover<String> judges, String slogan) {
+        try {
+            return judges.call(judge -> judge(judge,
+                    "Could any other flower shop use this slogan as well? Then say NO and why, otherwise YES: " + slogan));
+        } catch (AllRoutesFailedException e) {
+            // No judge is there. That is not the writer's fault, so do not let this exception out: the writer would be
+            // blocked for it, and you would pay for one slogan after the other. An unchecked slogan is better than none.
+            return "YES, but only because no judge is there";
+        }
     }
 
     // ---- Backstage: plays the models. In your application your client is here. ----

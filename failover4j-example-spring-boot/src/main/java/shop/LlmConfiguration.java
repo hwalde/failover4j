@@ -40,6 +40,7 @@ class LlmConfiguration {
     ChatModel chatModel(Failover<ChatModel> llm) {
         // The check is optional: if you do not like an answer, say why, and the next model gets to read it.
         // It works for /ask. Not for /stream, there your visitor has read the answer before you could check it.
+        // Only be strict where it matters: if you reject the answers of all models, the visitor gets none.
         return FailoverChatModel.of(llm).withCheck(response -> {
             String text = response.getResult() == null ? null : response.getResult().getOutput().getText();
             if (text != null) throwIf(text.length() > 1000, "two sentences at most, this had " + text.length() + " letters");
