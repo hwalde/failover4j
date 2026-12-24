@@ -601,6 +601,20 @@ class FailoverTest {
     }
 
     @Test
+    void theStatusShowsTheSpeedEvenWithoutALimit() {
+        Failover<String> llm = routes("a");
+        for (int i = 0; i < 6; i++) {
+            llm.call((route, attempt) -> {
+                time.advance(Duration.ofSeconds(10));
+                attempt.outputTokens(100);
+                return route;
+            });
+        }
+        assertThat(llm.status().get(0).tokensPerSecond()).hasValue(10);
+        assertThat(llm.status().get(0).available()).isTrue();
+    }
+
+    @Test
     void aListIsNotARoute() {
         assertThatThrownBy(() -> Failover.of(List.of("a", "b"))).hasMessageContaining("one by one");
     }

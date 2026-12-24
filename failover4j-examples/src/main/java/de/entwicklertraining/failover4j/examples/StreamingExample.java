@@ -67,7 +67,11 @@ public class StreamingExample {
             for (String line : (Iterable<String>) lines::iterator) {
                 if (!line.startsWith("data: ") || line.equals("data: [DONE]")) continue;
                 JSONObject chunk = new JSONObject(line.substring(6));
-                if (chunk.has("error")) throw new IllegalStateException(chunk.get("error").toString());   // some fail in here
+                // The status was 200, but the provider can still fail while it is writing. Then the error is in here.
+                if (chunk.has("error")) {
+                    JSONObject error = chunk.getJSONObject("error");
+                    throw new HttpFailureException(error.optInt("code", 500), error.toString(), null);
+                }
                 JSONArray choices = chunk.optJSONArray("choices");
                 if (choices == null || choices.isEmpty()) continue;
                 String token = choices.getJSONObject(0).getJSONObject("delta").optString("content");

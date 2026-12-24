@@ -28,7 +28,8 @@ public class WhenTheModelIsTooSlow {
         Failover<String> llm = Failover.<String>builder()
                 .route("slowpoke")
                 .route("sprinter")
-                // The limit counts for the median of the last five answers. A single slow one does no harm. Look at
+                // The limit counts for the median of the last five answers. A single slow one does no harm, and
+                // answers of less than 50 tokens do not count, they say nothing about the speed. Look at
                 // status() for a few days before you choose a number: it shows the speed of every route.
                 // 300 is only for this example, 15 is a more usual value.
                 .minTokensPerSecond(300)

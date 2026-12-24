@@ -31,7 +31,7 @@ public class WhenTheProviderHangs {
                 .build();
 
         // Your call runs on a thread of its own. When the time is up, Failover4J interrupts it. That closes the
-        // connection, and with most providers you do not pay for an answer that nobody reads.
+        // connection. Many providers then stop writing, and you do not pay for an answer that nobody reads.
         Result<String> result = llm.callForResult(model -> ask(model));
 
         System.out.println(result.route() + ": " + result.value());

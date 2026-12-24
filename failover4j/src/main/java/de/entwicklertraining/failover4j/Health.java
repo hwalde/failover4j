@@ -92,7 +92,7 @@ final class Health {
         alerted.remove(route.name() + FailureKind.UNUSABLE);
         providerIsAlive(route, startedAt);
         emit(new FailoverEvent.Succeeded(route.name(), duration, attempt));
-        if (settings.minTokensPerSecond() > 0 && memory.isTooSlow(tokens, duration, settings.minTokensPerSecond())) {
+        if (memory.isTooSlow(tokens, duration, settings.minTokensPerSecond())) {
             String reason = "the last answers came at less than " + settings.minTokensPerSecond() + " tokens per second";
             cooldown(route, new Failure(FailureKind.TOO_SLOW, null, reason, null, null));
         }

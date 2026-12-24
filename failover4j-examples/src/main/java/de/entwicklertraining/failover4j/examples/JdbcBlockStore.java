@@ -12,7 +12,14 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 
 /**
- * Shares the blocks between all instances of an application through its database. Copy it and adapt it.
+ * THE SITUATION
+ * Your application runs on five servers. The key of a provider expires, and all five have to find out for themselves,
+ * and all five send you a mail. With this class they share what they know, through the database that you have anyway.
+ *
+ * HOW TO USE IT
+ * Create the table, copy this class and hand it over: {@code Failover.builder().blockStore(new JdbcBlockStore(database))}.
+ * There is nothing to start here, JdbcBlockStoreTest shows two instances that share a table. For two or three servers
+ * you hardly need it.
  *
  * <pre>{@code
  * CREATE TABLE llm_block (

@@ -38,8 +38,12 @@ public class IdeasExample {
         result.failures().forEach(System.out::println);
     }
 
-    /** Repair what you can, reject what you cannot use. Whatever is thrown in here counts as "answer unusable". */
+    /**
+     * Repair what you can, reject what you cannot use. Broken JSON is rejected by itself, the rest is up to throwIf.
+     * Look out for null: a NullPointerException counts as a bug in your code, and then nobody switches.
+     */
     static List<String> parse(String answer) {
+        throwIf(answer == null, "the answer was empty");
         String json = answer.replaceAll("(?s)^.*?(\\{.*}).*$", "$1");      // cut off ```json, no new call needed
         JSONArray ideas = new JSONObject(json).optJSONArray("ideas");      // broken JSON counts as unusable, too
         throwIf(ideas == null || ideas.length() != 3, "expected 3 ideas, got " + (ideas == null ? 0 : ideas.length()));

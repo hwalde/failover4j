@@ -17,7 +17,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Every example in situations/ prints exactly what its comment promises. */
+/** Every example in situations/ prints what its comment promises. Only alerts may come a little earlier or later. */
 @Isolated("redirects System.out")
 @Execution(ExecutionMode.SAME_THREAD)
 class SituationsTest {
@@ -39,7 +39,9 @@ class SituationsTest {
                 .map(line -> line.substring(3).strip()).toList();
         assertThat(promised).isNotEmpty();
 
-        assertThat(run(name)).containsExactlyInAnyOrderElementsOf(promised);    // alerts come from another thread
+        boolean alerts = promised.stream().anyMatch(line -> line.startsWith("MAIL TO YOU"));    // from another thread
+        if (alerts) assertThat(run(name)).containsExactlyInAnyOrderElementsOf(promised);
+        else assertThat(run(name)).containsExactlyElementsOf(promised);
     }
 
     private static List<String> run(String name) throws Exception {

@@ -40,8 +40,9 @@ public class SpringAiStructuredExample {
                             + attempt.feedback().map(why -> " The last answer was rejected: " + why).orElse(""))
                     .call().entity(Recipe.class);
             // Your own rules. The text is what the next model gets to read.
+            throwIf(recipe == null, "the answer was empty");
             throwIf(recipe.minutes() > 30, "it takes " + recipe.minutes() + " minutes");
-            throwIf(recipe.ingredients().isEmpty(), "there are no ingredients");
+            throwIf(recipe.ingredients() == null || recipe.ingredients().isEmpty(), "there are no ingredients");
             return recipe;
         });
     }

@@ -14,7 +14,7 @@ import java.util.Map;
 /**
  * Every kind of failure in half a minute, without a network, a key or costs: {@code mvn -pl failover4j-examples exec:java}
  */
-public class Demo {
+public class Demo {   // the code behind every scene is explained in situations/
 
     private static final String RED = "\u001B[31m", GREEN = "\u001B[32m", YELLOW = "\u001B[33m", GREY = "\u001B[90m",
             BOLD = "\u001B[1m", RESET = "\u001B[0m";

@@ -29,7 +29,8 @@ public class WhenYourRequestIsWrong {
             llm.call(model -> ask(model));
         } catch (HttpFailureException e) {
             // You get the exception of your client, as if there were no failover at all. So the catch blocks
-            // you already have go on working. Fix the bug, there is nothing else to do.
+            // you already have go on working. (A checked exception comes as the cause of a CallAbortedException.)
+            // Fix the bug, there is nothing else to do.
             System.out.println("your exception: " + e.getMessage());
         }
 

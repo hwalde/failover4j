@@ -63,7 +63,10 @@ public class BatchExample {
                     try {
                         boolean complaint = models.call(model -> isComplaint(client, model, mail));
                         outcome.complaints().put(mail, complaint);
-                    } catch (AllRoutesFailedException e) {
+                    } catch (RuntimeException e) {
+                        // Usually an AllRoutesFailedException. Anything else is a bug, so make sure that you hear of it:
+                        // nobody looks at what a thread throws.
+                        if (!(e instanceof AllRoutesFailedException)) System.err.println("BUG: " + e);
                         outcome.later().add(mail);          // rule 3, never: put(mail, false)
                     } finally {
                         atOnce.release();
@@ -76,9 +79,11 @@ public class BatchExample {
     }
 
     private static boolean isComplaint(OpenRouterClient client, String model, String mail) {
-        String answer = client.chat().completion().model(model)
+        String text = client.chat().completion().model(model)
                 .addMessage("user", "Is this a complaint? Answer YES or NO, nothing else.\n\n" + mail)
-                .execute().assistantMessage().strip().toUpperCase();
+                .execute().assistantMessage();
+        throwIf(text == null, "the answer was empty");      // a NullPointerException would look like a bug of yours
+        String answer = text.strip().toUpperCase();
         throwIf(!answer.startsWith("YES") && !answer.startsWith("NO"), "expected YES or NO, got " + answer);
         return answer.startsWith("YES");
     }

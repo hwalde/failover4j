@@ -20,6 +20,7 @@ import java.util.List;
  *   not answered, asked again later: Where is my money?!
  *   gpt: UNAVAILABLE: HTTP 503 down
  *   claude: UNAVAILABLE: HTTP 503 down
+ *   next try in 1 minute(s)
  *   ... the network is back ...
  *   complaint: true
  *   still waiting: 0
@@ -45,8 +46,8 @@ public class WhenNobodyAnswers {
             // The exception knows what every route said. e.getMessage() has all of it in one text, for your log.
             e.failures().forEach(f -> System.out.println(f.route() + ": " + f.failure()));
             // e.retryAfter() tells you when it is worth trying again, if somebody knows.
-            Duration wait = e.retryAfter().orElse(Duration.ofMinutes(5));
-            assert wait.isPositive();       // schedule the next try with it
+            Duration wait = e.retryAfter().orElse(Duration.ofMinutes(5)).plusSeconds(30);     // no need to be in a hurry
+            System.out.println("next try in " + wait.toMinutes() + " minute(s)");
         }
 
         System.out.println("... the network is back ...");

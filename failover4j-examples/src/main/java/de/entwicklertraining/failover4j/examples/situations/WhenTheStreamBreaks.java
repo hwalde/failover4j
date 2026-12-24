@@ -1,6 +1,5 @@
 package de.entwicklertraining.failover4j.examples.situations;
 
-import de.entwicklertraining.failover4j.AllRoutesFailedException;
 import de.entwicklertraining.failover4j.Attempt;
 import de.entwicklertraining.failover4j.Failover;
 import de.entwicklertraining.failover4j.HttpFailureException;
@@ -20,6 +19,7 @@ import java.util.List;
  *   breaks before the first word:
  *   [Roses are red]
  *   breaks after two words:
+ *   for your log: java.io.IOException: Connection reset
  *   [Roses are] ... sorry, the connection broke. Shall I start again?
  *
  * TRY IT (no key needed)
@@ -41,11 +41,11 @@ public class WhenTheStreamBreaks {
         try {
             llm.call((model, attempt) -> stream(model, attempt, page, breaksAfter));
             System.out.println("[" + page + "]");
-        } catch (AllRoutesFailedException e) {
-            // Nobody has said a word. That is the usual case "nobody answered", see WhenNobodyAnswers.
-            throw e;
         } catch (RuntimeException e) {
-            // Any other exception: the answer had already begun, and this is what the connection said. Keep what is there and offer to start again.
+            // Your user has not seen a word yet? Then this is a failure like any other, see WhenNobodyAnswers.
+            if (page.isEmpty()) throw e;
+            System.out.println("for your log: " + e.getMessage());
+            // The answer had already begun. Keep what is there and offer to start again.
             System.out.println("[" + page + "] ... sorry, the connection broke. Shall I start again?");
         }
     }

@@ -1,6 +1,6 @@
 # Examples
 
-Every example is one file. At the top it says which situation it is about, what you will see and how to start it. The
+Every example is one file. At the top it says which situation it is about and how to use it, mostly also what you will see. The
 code below is explained step by step, and you can copy it.
 
 ## Before you start
