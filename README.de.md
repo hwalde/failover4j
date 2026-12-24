@@ -1,0 +1,228 @@
+<h1 align="center">Failover4J</h1>
+
+<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">中文</a> · <b>Deutsch</b></p>
+
+<h3 align="center">Failover ist eine <code>for</code>-Schleife.<br>Schwer ist nur die Frage, <i>warum</i> der Aufruf gescheitert ist.</h3>
+
+<p align="center">Failover4J beantwortet sie für deine LLM-Aufrufe. Deinen Client behältst du.<br>
+Java 21 · keine Abhängigkeiten · MIT</p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/failover-de-dark.svg">
+  <img alt="Vier gescheiterte LLM-Aufrufe und wie Failover4J reagiert: 503, noch einmal fragen, dann wechseln. 429 ohne Guthaben, wechseln und eine Mail schicken. 200 mit unbrauchbarer Antwort, dem nächsten Modell sagen, was falsch war. 400, aufhören." src="docs/images/failover-de-light.svg">
+</picture>
+
+```java
+Failover<String> models = Failover.of("deepseek/deepseek-v4-flash-0731", "openai/gpt-6-luna");
+
+String answer = models.call(model -> ask(model, "Welche Flüge gehen heute nach München?"));
+```
+
+`ask` ist dein Code. Darin steckt Spring AI, LangChain4j, OpenRouter4J, ein offizielles SDK oder ein einfacher `HttpClient`.
+Deine Anfrage bekommt Failover4J nie zu sehen. Es schaut sich nur an, was zurückkommt.
+
+## Diese Schleife hast du wahrscheinlich schon selbst geschrieben
+
+```java
+for (var model : models) {
+    try { return ask(model, prompt); } catch (Exception e) { log.warn("nächster", e); }
+}
+```
+
+An dem Tag, an dem ein Anbieter ausfällt, funktioniert sie. Dann kommen die anderen Tage:
+
+- **`429`, und du wartest.** Nur hieß dieser 429 „kein Guthaben mehr“. Da kannst du bis Weihnachten warten.
+- **`400`, und du wechselst.** In deinem Parameter war ein Tippfehler. Jetzt haben ihn drei Anbieter abgelehnt, und im Log
+  sieht es aus, als wären alle drei ausgefallen.
+- **`200`, und du freust dich.** Das JSON hört in der Mitte auf.
+- **Zehn Minuten lang gar nichts.** Das ist das voreingestellte Zeitlimit der SDKs von OpenAI und Anthropic.
+- **Es wurde gewechselt, und niemand hat es gemerkt.** Der Schlüssel ist seit drei Wochen abgelaufen. Du erfährst es aus der
+  Rechnung des teuren Ersatzmodells.
+
+Alles landet im selben `catch`-Block, und jedes Mal wäre eine andere Reaktion richtig. Das ist die ganze Idee dieser
+Library: **Erst fragen, warum. Dann reagieren.**
+
+## Was wann passiert
+
+| Was ist schiefgegangen? | Wie sieht es aus? | Was tut Failover4J? | Wird der Weg gesperrt? |
+|---|---|---|---|
+| Limit erreicht | `429` | wartet so lange, wie `Retry-After` sagt, oder wechselt, wenn das mehr als 5 s sind | kurz |
+| Anbieter gestört | `500`, `503`, `529`, Verbindung weg | fragt noch zweimal mit Exponential Backoff und Jitter, dann wechselt es | 1 min, verdoppelt sich bis 15 |
+| Anbieter hängt | nichts | bricht den Aufruf ab und wechselt | 1 min, verdoppelt sich bis 15 |
+| Anbieter zu langsam | `200`, irgendwann | misst die Tokens pro Sekunde *(auf Wunsch)* | 1 min, verdoppelt sich bis 15 |
+| Dein Konto | `401`, `402`, `403` und `429` ohne Guthaben | wechselt sofort und **gibt dir einmal Bescheid** | bis behoben, prüft alle 15 min |
+| Modell abgeschaltet | `404`, „not a valid model ID“ | wechselt sofort und **gibt dir einmal Bescheid** | bis behoben, prüft alle 15 min |
+| Chatverlauf zu lang | `400`, `413` | fragt das nächste Modell, vielleicht passt bei ihm mehr hinein | nein |
+| Modell weigert sich | Inhaltsfilter | fragt das nächste Modell | nein |
+| Antwort taugt nichts | `200`, leer, kaputtes JSON, deine eigene Prüfung | sagt dem nächsten Modell, was falsch war | nein |
+| **Deine Anfrage ist falsch** | `400` | **hört auf** und wirft deine ursprüngliche Exception | nein |
+
+Die letzte Zeile ist wichtiger, als sie aussieht. Sperrst du einen Anbieter wegen deines eigenen Tippfehlers, fehlt er auch
+allen anderen Benutzern.
+
+Am Statuscode allein erkennst du diese Fälle nicht. Deshalb liest Failover4J auch den Text. Anthropic meldet ein leeres
+Guthaben als `400`. Gemini meldet einen falschen Schlüssel als `400`, und sein ganz normales Limit pro Minute heißt dort „You
+exceeded your current quota, please check your plan and billing details“. Das klingt nach leerem Konto und ist keins.
+[Alle Gründe und woran sie erkannt werden (englisch) →](docs/failures.md)
+
+## In einer halben Minute ansehen, ohne Schlüssel
+
+```bash
+git clone https://github.com/hwalde/failover4j.git && cd failover4j
+mvn -q install -DskipTests
+mvn -q -pl failover4j-examples exec:java
+```
+
+```text
+3. Also a 429, but the money is gone: waiting is pointless, a human has to know
+  ✗  deepseek  ACCOUNT: HTTP 429 You have no credits remaining.
+  ⏸  deepseek  left out for 900 s
+  ✉  mail to you: LLM route "deepseek" needs you. ACCOUNT: HTTP 429 You have no credits remaining. …
+  ✓  claude    answered
+```
+
+## Mit dem, was du schon hast
+
+> Failover4J liegt noch nicht auf Maven Central. Bis zum ersten Release bringt das `mvn install` von oben die Version
+> `0.1.0` in dein lokales Repository.
+
+```xml
+<dependency>
+    <groupId>de.entwicklertraining</groupId>
+    <artifactId>failover4j</artifactId>          <!-- oder failover4j-spring-ai, failover4j-langchain4j -->
+    <version>0.1.0</version>
+</dependency>
+```
+
+**Spring AI.** Das Failover *ist* ein `ChatModel`. Dein `ChatClient`, Tools, Advisors und Streaming bleiben, wie sie sind.
+
+```java
+ChatClient chat = ChatClient.create(FailoverChatModel.of(openAi, anthropic));
+```
+
+**LangChain4j.** Das Failover *ist* ein `ChatModel`, und ein `StreamingChatModel` gibt es auch.
+
+```java
+Assistant assistant = AiServices.create(Assistant.class, FailoverChatModel.of(openAi, anthropic));
+```
+
+**OpenRouter4J.** Der Weg ist der Name des Modells.
+
+```java
+String answer = models.call(model -> client.chat().completion()
+        .model(model).addMessage("user", question).execute().assistantMessage());
+```
+
+**Ohne SDK.** Der Weg ist ein eigenes Record, und ein einziger Aufruf macht aus einer schlechten Antwort eine Exception, die
+Failover4J versteht.
+
+```java
+String json = llm.call(endpoint -> HttpFailureException.check(http.send(request(endpoint), ofString())).body());
+```
+
+**openai-java, anthropic-java, google-genai, AWS Bedrock.** Einfach im Lambda aufrufen.
+[Alle Anbindungen, und wie du die eingebauten Wiederholungen deines SDKs abschaltest (englisch) →](docs/integrations.md)
+
+## Wenn eine Zeile nicht reicht
+
+```java
+Failover<ChatModel> llm = Failover.<ChatModel>builder()
+        .route("deepseek", deepseek, o -> o.account("openrouter"))
+        .route("haiku", haiku, o -> o.account("openrouter"))     // gleicher Schlüssel: Guthaben leer heißt für beide leer
+        .route("claude", claude)                                 // und jemand, der OpenRouter ersetzen kann
+        .attemptTimeout(Duration.ofSeconds(20))                  // ein einzelner Versuch
+        .totalTimeout(Duration.ofSeconds(45))                    // alle zusammen
+        .onAlert(alert -> mail.send("ich@example.com", alert.message()))
+        .build();
+```
+
+**Eine Antwort ablehnen und dem nächsten Modell sagen, warum.**
+
+```java
+List<String> ideas = models.call((model, attempt) -> {
+    var answer = parse(ask(model, prompt + attempt.feedback().map(why -> "\nSo nicht: " + why).orElse("")));
+    UnusableAnswerException.throwIf(answer.size() != 3, "erwartet 3 Ideen, erhalten " + answer.size());
+    return answer;
+});
+```
+
+**Streamen.** Bis zum ersten Token darf jeder einspringen. Danach kann es niemand mehr, denn dein Benutzer hat schon einen
+halben Satz gelesen. `commit()` markiert diesen Moment. Verspätete Tokens eines Modells, das schon aufgegeben wurde, kommen
+nie durch.
+
+```java
+models.call((model, attempt) -> stream(model, prompt, token -> { attempt.commit(); print(token); }));
+```
+
+**Wissen, was los ist.** `llm.status()` für deine Statusseite, `onEvent` für deine Metriken und eine Exception, die dir alles
+erzählt, wenn niemand antwortet:
+
+```text
+AllRoutesFailedException: No route answered within 3.3 s:
+  deepseek  UNAVAILABLE: HTTP 500 Internal error (2 times)
+  claude    ACCOUNT: HTTP 401 invalid x-api-key
+  gpt       UNAVAILABLE: HTTP 500 Internal error (2 times)
+```
+
+[Alle Einstellungen mit ihren Vorgaben (englisch) →](docs/configuration.md) · [Rezepte: Batch-Jobs, Metriken, gemeinsamer
+Zustand im Cluster, Failover testen (englisch) →](docs/recipes.md)
+
+## Warum du dich darauf verlassen kannst
+
+Das hier ist mein dritter Anlauf. Der erste läuft bis heute in einer Anwendung von mir, die an 25 verschiedenen Stellen ein
+LLM fragt. Von ihm stammt der größte Teil der Tabelle oben. Der zweite wollte alles können: Datenbank, Rate-Limits für den
+ganzen Cluster, Tokenizer, ein Schema für Thinking-Budgets. Fertig geworden ist er nie.
+
+Diese Version macht nur eine Sache, und wie gut, kannst du nachprüfen:
+
+- **Mehr als 180 Tests** laufen bei jedem Push, ohne einen einzigen Anbieter zu fragen. Wo es auf Zeit ankommt, ist die Uhr
+  gestellt.
+- **Echte SDKs, die wirklich scheitern.** openai-java, anthropic-java, google-genai, Bedrock und OpenRouter4J laufen gegen
+  einen Server, der sich auf Kommando danebenbenimmt: je zehn Arten von Fehlern, und jede muss erkannt werden. Spring AI und
+  LangChain4j müssen da auch durch, samt Streams, die mittendrin abreißen.
+- **Echte Anbieter.** Ein Live-Test, den du einschalten kannst, schickt falsche Schlüssel an OpenAI, DeepSeek, Mistral und
+  Google und tote Modellnamen an OpenRouter. Ein Durchlauf kostet weniger als einen Cent.
+- **Klein genug zum Lesen.** Fang mit
+  [`Run.java`](failover4j/src/main/java/de/entwicklertraining/failover4j/Run.java) an, das ist die Schleife.
+
+Es bleibt trotzdem Version 0.1.0. Bis 1.0 kann sich die API noch ändern, und das [Changelog](CHANGELOG.md) sagt dir dann, wie.
+
+## Was du dich vielleicht fragst
+
+**Warum nicht Resilience4j oder Failsafe?** Beide sind gut, und beide wissen nichts über LLMs. Für sie ist ein 429 ein 429. Die
+Tabelle oben müsstest du selbst schreiben, für jeden Anbieter. Wenn du auf deiner Seite Anfragen begrenzen willst, nimm sie
+*im* Lambda, das passt gut zusammen.
+
+**LangChain4j hat doch selbst einen Failover-Router?** Ja, als Beta im Community-Repository. Stand Dezember 2026 sperrt er ein
+Modell nach jedem Fehler, auch nach deiner eigenen falschen Anfrage, und warum etwas gescheitert ist, unterscheidet er nicht.
+Wenn du nur LangChain4j benutzt und dir das reicht, nimm ihn.
+
+**OpenRouter wechselt doch schon für mich.** Stimmt, und das solltest du nutzen. Nur: Wer ersetzt OpenRouter, wenn dort dein
+Guthaben leer ist?
+
+**Laufen meine Tools dann doppelt?** Nicht, wenn das Failover um das *Modell* liegt, wie in den Beispielen oben. Legst du es um
+eine ganze Agentenschleife, beginnt ein zweiter Versuch wieder von vorn, samt Tools.
+
+**Und Embeddings?** Wechsle nur zwischen Anbietern *desselben* Modells. Vektoren verschiedener Modelle kann man nicht
+vergleichen, und keine Exception sagt es dir.
+
+[Was es absichtlich nicht tut (englisch) →](docs/how-it-works.md#what-it-deliberately-does-not-do)
+
+## Lass es deinen Agenten einbauen
+
+> *„Lies [SETUP_WITH_AGENT.md](SETUP_WITH_AGENT.md) in github.com/hwalde/failover4j und baue Failover in unsere LLM-Aufrufe
+> ein.“*
+
+Die Anleitung ist für Coding-Agenten geschrieben. Sie lässt deinen Agenten nach Wiederholungen suchen, die es schon gibt, und
+nach jedem `return false` in einem `catch`-Block. Ein LLM, das nicht geantwortet hat, hat nicht „Nein“ gesagt. Dieser Fehler
+steckt in erstaunlich vielen Projekten.
+
+## Mitmachen
+
+Am meisten hilfst du mir mit einer Fehlermeldung, die Failover4J falsch versteht. Kopier sie in ein
+[Issue](https://github.com/hwalde/failover4j/issues), dann wird ein Testfall daraus. Der Rest steht in
+[CONTRIBUTING.md](CONTRIBUTING.md) (englisch).
+
+[MIT](LICENSE) · von [Herbert Walde](https://entwickler-training.de), der Java-Entwicklern beibringt, mit LLMs zu bauen. Seine
+anderen Projekte: [OpenRouter4J](https://github.com/hwalde/OpenRouter4J),
+[Freilauf](https://github.com/hwalde/freilauf).

@@ -1,0 +1,90 @@
+# Why a call failed
+
+Everything Failover4J does follows from one question: who caused the problem?
+
+- **The provider?** Wait or switch, and leave it out for a while, so that the next calls do not run into the same wall.
+- **Your account?** Switch, and tell a human. Waiting does not refill your credit.
+- **You?** Stop. No other provider can repair your request, and blocking one for it would take it away from everybody.
+- **The answer?** Ask somebody else, and say what was wrong. The provider did its job, so nobody is blocked.
+
+## The kinds
+
+| `FailureKind` | Typical signs | Reaction | Route left out |
+|---|---|---|---|
+| `RATE_LIMITED` | `429` | `RETRY` | cooldown, or exactly as long as the provider says |
+| `UNAVAILABLE` | `5xx`, `529`, `409`, `424`, connection refused, reset or unknown host | `RETRY` | cooldown |
+| `TIMEOUT` | no answer in time, `408`, `504` | `NEXT_ROUTE` | cooldown |
+| `TOO_SLOW` | median of the last five answers below your limit | (the answer was still good) | cooldown |
+| `ACCOUNT` | `401`, `402`, `403`, `429` and `400` with a text about credit, quota or keys | `NEXT_ROUTE` | until fixed, plus alert |
+| `MODEL_NOT_FOUND` | `404`, `410`, `400` with "not a valid model ID" and the like | `NEXT_ROUTE` | until fixed, plus alert |
+| `CONTEXT_TOO_LONG` | `413`, `400` with "prompt is too long", `context_length_exceeded` | `NEXT_ROUTE` | no |
+| `REFUSED` | content filter, refusal | `NEXT_ROUTE` | no |
+| `UNUSABLE` | empty answer, JSON exceptions, your `UnusableAnswerException` | `NEXT_ROUTE` | no, alert after three in a row |
+| `BAD_REQUEST` | every other `4xx`, `NullPointerException` and friends in your lambda | `ABORT` | no |
+| `CANCELLED` | the thread was interrupted, the future was cancelled | `ABORT` | no |
+| `UNKNOWN` | nothing matched | `NEXT_ROUTE` | no |
+
+**Retry** means twice more by default, with exponential backoff and full jitter (up to 2 s, then up to 4 s, at least
+half a second). If the provider names a time, that time counts. If it is longer than 5 seconds and another route is
+free, nobody waits. If there is no other route, Failover4J waits up to 60 seconds for it.
+
+**A timeout is not repeated** on the same route. It has already cost you the full time once.
+
+**Cooldown** is one minute, and doubles every time the route fails again right after it, up to 15 minutes. When it is
+over, a single call finds out whether the route works again. The others do not have to wait for it.
+
+**Until fixed** means that a call checks every 15 minutes. Rejected calls cost nothing, and this way the route comes back
+by itself after you topped up your credit. You get one alert per incident, not one per call.
+
+### A cooldown is a guess, not a verdict
+
+If your own network is down for five seconds, every provider fails and every route starts to cool down. A strict library
+would now refuse to work for a minute although everything is fine again. So before Failover4J gives up, it asks the
+cooling routes once more. It does not do that for routes where it *knows* better: those with a problem in your account,
+those that named a time themselves, and those you blocked by hand.
+
+## How it recognises them
+
+No SDK is a dependency. Failover4J walks through the whole chain of causes and reads what exceptions of HTTP clients have
+in common: a status (`statusCode()`, `getStatusCode()`, `code()` ...), a body, headers. If there is nothing of the kind,
+it looks for the status in the message. Then it decides in this order:
+
+1. your own rules
+2. known phrases in the text, because they are more precise than the status
+3. the status
+4. the type of the exception
+
+`Failure.of(exception)` shows you the result. Handy in a test, and to find out why something was not recognised:
+
+```java
+System.out.println(Failure.of(exception));
+// RATE_LIMITED: HTTP 429 Rate limit reached for requests (retry after 20.0 s)
+```
+
+### Texts that lead you astray
+
+| Provider | It says | It means |
+|---|---|---|
+| Gemini | `429` "You exceeded your current quota, please check your plan and billing details" | too many requests per minute, wait |
+| OpenAI | `429` "You exceeded your current quota" with `insufficient_quota` | no money, waiting is pointless |
+| Anthropic | `400` "Your credit balance is too low" | no money, although 400 looks like your bug |
+| Gemini | `400` "API key not valid" | wrong key, although 400 looks like your bug |
+| Bedrock | "Too many tokens, please wait" | rate limit, not a long prompt |
+| OpenRouter | `403` "Key limit exceeded" | the budget of the key is used up |
+| OpenRouter | `200` with `"error"` in the body or `finish_reason: "error"` | the provider behind it failed |
+| Any reasoning model | `200`, empty, finish reason `length` | it spent all output tokens on thinking, raise the limit |
+
+`HttpFailureException.check(response)` covers the errors with status 200 for everyone who uses a plain `HttpClient`.
+
+## Your own rules
+
+```java
+Failover.<String>builder()
+        .classify(MaintenanceException.class, FailureKind.UNAVAILABLE)
+        .classify(e -> String.valueOf(e.getMessage()).contains("tenant suspended") ? FailureKind.ACCOUNT : null)
+        .on(FailureKind.REFUSED, Reaction.ABORT)            // a refusal shall be a refusal
+        .on(FailureKind.UNUSABLE, Reaction.RETRY)           // ask the same model once more first
+```
+
+`on(FailureKind.BAD_REQUEST, Reaction.NEXT_ROUTE)` makes sense if your routes are very different models: some reject
+parameters that others accept. The price is that a real bug of yours now fails at every provider before you hear of it.

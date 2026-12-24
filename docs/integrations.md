@@ -1,0 +1,125 @@
+# Integrations
+
+## One place that repeats
+
+Most SDKs repeat failed calls on their own, and repetitions multiply: 3 attempts in the SDK times 3 in Failover4J make 9
+calls, and the switch to the next provider comes minutes late. **Switch the retries of your client off.**
+
+| Client | By default | Switch it off |
+|---|---|---|
+| Spring AI 2.1, OpenAI | 3 retries | `OpenAiChatOptions.builder().maxRetries(0)` |
+| Spring AI 2.1, Anthropic | 2 retries | `AnthropicChatOptions.builder().maxRetries(0)` |
+| LangChain4j 1.25 | 2 retries | `.maxRetries(0)` on the model |
+| openai-java, anthropic-java | 2 retries | `.maxRetries(0)` on the client |
+| google-genai | 5 attempts | `HttpRetryOptions.builder().attempts(1)` |
+| AWS SDK (Bedrock) | 3 attempts | `overrideConfiguration(c -> c.retryStrategy(r -> r.maxAttempts(1)))` |
+| OpenRouter4J | none with `execute()` | do not use `executeWithRetry()` |
+
+Measured in December 2026 with the versions this project tests against.
+
+## Spring AI
+
+```xml
+<artifactId>failover4j-spring-ai</artifactId>
+```
+
+```java
+@Bean
+@Primary
+ChatModel chatModel(OpenAiChatModel openAi, AnthropicChatModel anthropic) {
+    return FailoverChatModel.of(openAi, anthropic);
+}
+```
+
+Every `ChatClient.Builder` in your application uses it from now on. For settings of your own, pass a `Failover`:
+
+```java
+FailoverChatModel.of(Failover.<ChatModel>builder()
+        .route("gpt", openAi)
+        .route("claude", anthropic)
+        .attemptTimeout(Duration.ofSeconds(30))
+        .build())
+    .withCheck(response -> UnusableAnswerException.throwIf(isNonsense(response), "nonsense"));
+```
+
+- **Options.** Every model keeps its defaults. What you set per request is applied on top: portable options such as
+  `maxTokens` and tools for every model, options of a specific provider for models of that provider.
+  **The model name of a request is ignored**, the route decides about it.
+- **Who answered?** `response.getMetadata().get(FailoverChatModel.ROUTE)`
+- **Streaming** switches until the first content or tool call arrives. An error after that reaches your subscriber.
+- **Traces** continue, because Micrometer's context is carried over.
+- **Structured output.** With `.entity(Ideas.class)` the JSON is parsed *behind* the model, so a `ChatModel` cannot notice
+  that it is broken. Use the clients themselves as routes then, and broken JSON counts as an unusable answer:
+
+```java
+Failover<ChatClient> clients = Failover.of(ChatClient.create(openAi), ChatClient.create(anthropic));
+Ideas ideas = clients.call(chat -> chat.prompt("Three ideas, please").call().entity(Ideas.class));
+```
+
+## LangChain4j
+
+```xml
+<artifactId>failover4j-langchain4j</artifactId>
+```
+
+```java
+ChatModel model = FailoverChatModel.of(openAi, anthropic);
+StreamingChatModel streaming = FailoverStreamingChatModel.of(openAiStreaming, anthropicStreaming);
+```
+
+- Defaults and listeners of the model that is asked apply. A model name in the request is ignored.
+- `supportedCapabilities()` returns what *all* models can do. Otherwise JSON schema would vanish exactly when the first
+  model fails.
+- `chatAsync` works for every model, even if it has no asynchronous API itself.
+- LangChain4j drops the response headers, so a `Retry-After` header is lost. A time in the text of the error is found.
+
+## OpenRouter4J
+
+```java
+Failover<String> models = Failover.of("deepseek/deepseek-v4-flash-0731", "openai/gpt-6-luna");
+String answer = models.call(model -> client.chat().completion()
+        .model(model).addMessage("user", question).execute().assistantMessage());
+```
+
+When streaming with OpenRouter4J 1.x, an interrupted stream may only show up in `onError` of your handler while the call
+itself returns normally. Rethrow it at the end of the lambda.
+
+## Official SDKs
+
+```java
+Failover<Supplier<String>> llm = Failover.<Supplier<String>>builder()
+        .route("gpt", () -> askOpenAi(prompt))
+        .route("claude", () -> askAnthropic(prompt))
+        .build();
+```
+
+That is fine for a single prompt. To use the same instance everywhere, which you should, make the route an interface of
+your own:
+
+```java
+interface Llm { String ask(String prompt); }
+
+Failover<Llm> llm = Failover.<Llm>builder()
+        .route("gpt", prompt -> openAi.chat().completions().create(/* ... */).choices().get(0).message().content().orElse(""))
+        .route("claude", prompt -> /* anthropic.messages().create(...) */)
+        .build();
+
+String answer = llm.call(model -> model.ask("Why is the sky blue?"));
+```
+
+An empty answer counts as unusable, so `orElse("")` is all you need for a missing one.
+
+## Plain `java.net.http.HttpClient`
+
+`HttpClient` does not throw on a `429`. `HttpFailureException.check(response)` does, with status, body and headers. It
+also catches the errors that OpenRouter reports with status 200. A complete example:
+[`PlainJavaExample`](../failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/PlainJavaExample.java).
+
+## Kotlin, Quarkus, Micronaut, Jakarta EE
+
+The core is a plain Java library without dependencies. Create a singleton and use it.
+
+## GraalVM native image
+
+The core reads exceptions by reflection. In a native image the methods have to be registered. If you do not do that,
+Failover4J still finds the status in most messages. For the rest, `classify(...)` is explicit and works without reflection.
