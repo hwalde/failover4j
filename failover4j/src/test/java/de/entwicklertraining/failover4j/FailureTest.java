@@ -243,4 +243,11 @@ class FailureTest {
             server.stop(0);
         }
     }
+
+    @Test
+    void keysInHeadersAndJsonAreMasked() {
+        for (String text : new String[]{"GET /v1?x=1&api_key=abcdef123456", "x-api-key: abcdef123456", "{\"api_key\":\"abcdef123456\"}"}) {
+            assertThat(Failure.of(new RuntimeException(text)).message()).doesNotContain("abcdef123456").contains("***");
+        }
+    }
 }

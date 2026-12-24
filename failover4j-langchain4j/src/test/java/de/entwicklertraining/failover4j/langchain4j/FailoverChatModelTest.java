@@ -1,5 +1,8 @@
 package de.entwicklertraining.failover4j.langchain4j;
 
+import dev.langchain4j.data.message.AiMessage;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CountDownLatch;
 import de.entwicklertraining.failover4j.AllRoutesFailedException;
 import de.entwicklertraining.failover4j.Failover;
 import de.entwicklertraining.failover4j.FailureKind;
@@ -280,5 +283,57 @@ class FailoverChatModelTest {
         llm.chat("hi");
         assertThat(provider.requests.get("openai")).doesNotContain("expected 3 ideas");
         assertThat(provider.requests.get("anthropic")).contains("hi", "expected 3 ideas, got 2");
+    }
+
+    @Test
+    void nothingOfAnAbandonedModelReachesTheHandler() throws Exception {
+        CountDownLatch lateIsDone = new CountDownLatch(1);
+        StreamingChatModel slow = new StreamingChatModel() {
+            @Override
+            public void doChat(ChatRequest request, StreamingChatResponseHandler handler) {
+                Thread.ofPlatform().daemon().start(() -> {
+                    try {
+                        Thread.sleep(300);
+                        handler.onPartialResponse("late");
+                    } catch (InterruptedException | RuntimeException tooLate) {
+                        handler.onUnmappedRawEvent("late");
+                    } finally {
+                        lateIsDone.countDown();
+                    }
+                });
+            }
+        };
+        StreamingChatModel good = new StreamingChatModel() {
+            @Override
+            public void doChat(ChatRequest request, StreamingChatResponseHandler handler) {
+                handler.onPartialResponse("good");
+                handler.onUnmappedRawEvent("good raw");
+                handler.onCompleteResponse(ChatResponse.builder().aiMessage(AiMessage.from("good")).build());
+            }
+        };
+        List<Object> seen = new CopyOnWriteArrayList<>();
+        FailoverStreamingChatModel.of(Failover.<StreamingChatModel>builder().route("slow", slow).route("good", good)
+                .attemptTimeout(Duration.ofMillis(100)).build()).chat("hi", new StreamingChatResponseHandler() {
+            @Override
+            public void onPartialResponse(String text) {
+                seen.add(text);
+            }
+
+            @Override
+            public void onUnmappedRawEvent(Object event) {
+                seen.add(event);
+            }
+
+            @Override
+            public void onCompleteResponse(ChatResponse response) {
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                seen.add(error);
+            }
+        });
+        assertThat(lateIsDone.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(seen).containsExactly("good", "good raw");
     }
 }

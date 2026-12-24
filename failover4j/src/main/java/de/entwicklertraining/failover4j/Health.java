@@ -177,6 +177,10 @@ final class Health {
         boolean recovered = false;
         for (String key : new TreeSet<>(List.of(route.key(), route.accountKey()))) {
             Block block = load(key);
+            if (block == null) {   // the incident is over, even if another instance has noticed that before us
+                alerted.remove(key + FailureKind.ACCOUNT);
+                alerted.remove(key + FailureKind.MODEL_NOT_FOUND);
+            }
             boolean byHand = block != null && block.isByHand() && block.isActive(settings.time().now());
             if (block != null && !byHand && !startedAt.isBefore(block.since())) {
                 remove(key);

@@ -528,6 +528,20 @@ class FailoverTest {
     }
 
     @Test
+    void aSecondIncidentIsReportedEvenIfAnotherInstanceSawTheRecovery() throws Exception {
+        BlockStore shared = new InMemoryBlockStore();
+        Failover<String> one = routes(b -> b.blockStore(shared), "a", "b");
+        Failover<String> two = routes(b -> b.blockStore(shared), "a", "b");
+        one.call(failing(Map.of("a", http(402, ""))));
+        assertThat(alerts.poll(2, TimeUnit.SECONDS)).isNotNull();
+        time.advance(Duration.ofMinutes(16));
+        two.call(failing(Map.of()));
+        one.call(failing(Map.of()));
+        one.call(failing(Map.of("a", http(402, ""))));
+        assertThat(alerts.poll(2, TimeUnit.SECONDS)).as("the credit is gone again").isNotNull();
+    }
+
+    @Test
     void aForbiddenModelDoesNotTakeTheWholeAccountAway() {
         Failover<String> llm = routes(b -> b.route("m1", "m1", o -> o.account("aws")).route("m2", "m2", o -> o.account("aws")));
         llm.call(failing(Map.of("m1", http(403, "You are not allowed to do that"))));
@@ -559,6 +573,31 @@ class FailoverTest {
             if (!once.isEmpty()) throw once.remove(0);
             return route;
         })).isEqualTo("a");
+    }
+
+    @Test
+    void patienceNoticesThatALimitEndedWhileItWasBusyElsewhere() {
+        Failover<String> llm = routes(b -> b.retries(0).patience(Duration.ofSeconds(20)), "a", "b");
+        assertThat(llm.<String>call(route -> {
+            asked.add(route);
+            if (route.equals("b")) {
+                time.advance(Duration.ofSeconds(3));
+                throw http(400, "prompt is too long");
+            }
+            if (asked.size() == 1) throw http(429, "", "Retry-After", "1");
+            return route;
+        })).isEqualTo("a");
+        assertThat(asked).containsExactly("a", "b", "a");
+    }
+
+    @Test
+    void patienceDoesNotPayForTheSameNonsenseAgainAndAgain() {
+        Failover<String> llm = routes(b -> b.retries(0).patience(Duration.ofMinutes(5)), "a");
+        assertThatThrownBy(() -> llm.call(failing(Map.of("a", http(429, "", "Retry-After", "600")))));
+        time.advance(Duration.ofMinutes(11));
+        asked.clear();
+        assertThatThrownBy(() -> llm.call(failing(Map.of("a", new UnusableAnswerException("nonsense")))));
+        assertThat(asked).hasSize(1);
     }
 
     @Test

@@ -199,6 +199,20 @@ class ThreadsTest {
     }
 
     @Test
+    void aFailedOutputBlocksNobodyEvenIfTheClientHidesTheCause() {
+        Failover<String> llm = Failover.of("a", "b");
+        assertThatThrownBy(() -> llm.call((route, attempt) -> {
+            try {
+                attempt.commit(() -> { throw new java.io.IOException("Broken pipe"); });
+            } catch (RuntimeException e) {
+                throw new java.io.IOException("stream closed: " + e.getMessage());
+            }
+            return route;
+        })).isInstanceOf(CallAbortedException.class).hasRootCauseMessage("Broken pipe");
+        assertThat(llm.status()).allMatch(RouteStatus::available);
+    }
+
+    @Test
     void aTimeoutOfTheFutureStopsTheRequest() throws Exception {
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch requestStopped = new CountDownLatch(1);

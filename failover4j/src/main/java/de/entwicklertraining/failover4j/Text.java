@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 
 final class Text {
 
-    private static final Pattern SECRETS = Pattern.compile("(?i)([?&]key=|bearer\\s+|\\bsk-|\\bAIza)[^\\s&\"',}]{6,}");
+    private static final Pattern SECRETS = Pattern.compile("(?i)([?&]key=|(?:api[-_ ]?key|access_token)[\"']?\\s*[:=]\\s*[\"']?|bearer\\s+|\\bsk-|\\bAIza)[^\\s&\"',}]{6,}");
 
     private Text() {
     }

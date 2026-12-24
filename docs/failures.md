@@ -52,7 +52,7 @@ in common: a status (`statusCode()`, `getStatusCode()`, `code()` ...), a body, h
 it looks for the status in the message. Then it decides in this order:
 
 1. your own rules
-2. answers that cannot be read: JSON, number, date, enum
+2. answers that cannot be read: JSON, number, date, enum, unless an HTTP error or a broken connection is behind it
 3. known phrases in the text, because they are more precise than the status
 4. the status
 5. the type of the exception

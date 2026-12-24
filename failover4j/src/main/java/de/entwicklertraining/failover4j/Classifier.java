@@ -1,5 +1,6 @@
 package de.entwicklertraining.failover4j;
 
+import java.io.EOFException;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -73,14 +74,17 @@ final class Classifier {
         FailureKind own = ourOwn(chain);
         if (own != null) return new Failure(own, null, message(error, chain), null, error);
 
-        if (chain.stream().anyMatch(Classifier::isUnreadableAnswer)) {
+        // What a parser complains about is the model's text, so do not look for a status in there.
+        List<Throwable> others = chain.stream().filter(e -> !isUnreadableAnswer(e)).toList();
+        if (others.isEmpty()) return new Failure(FailureKind.UNUSABLE, null, message(error, chain), null, error);
+        ErrorDetails details = ErrorDetails.of(others);
+        boolean httpError = details.status() != null && details.status() >= 400;
+        if (others.size() < chain.size() && !httpError && others.stream().noneMatch(Classifier::isBrokenConnection)) {
             return new Failure(FailureKind.UNUSABLE, null, message(error, chain), null, error);
         }
-
-        ErrorDetails details = ErrorDetails.of(chain);
-        FailureKind kind = details.status() != null && details.status() >= 400
+        FailureKind kind = httpError
                 ? byStatus(details.status(), details.text())
-                : withoutStatus(chain, details.text());
+                : withoutStatus(others, details.text());
         return new Failure(kind, details.status(), message(error, chain), details.retryAfter(), error);
     }
 
@@ -183,6 +187,11 @@ final class Classifier {
                 || name.equals("org.json.JSONException")
                 || error instanceof NumberFormatException || error instanceof DateTimeException
                 || error instanceof IllegalArgumentException && String.valueOf(error.getMessage()).startsWith("No enum constant");
+    }
+
+    /** The parser failed because the connection did. An EOF only means that the JSON was cut off. */
+    private static boolean isBrokenConnection(Throwable error) {
+        return error instanceof IOException && !(error instanceof EOFException) || error instanceof TimeoutException;
     }
 
     /** Asking another provider does not repair a NullPointerException. */

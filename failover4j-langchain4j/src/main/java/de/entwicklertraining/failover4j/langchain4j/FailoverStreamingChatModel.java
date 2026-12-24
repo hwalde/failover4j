@@ -130,8 +130,10 @@ public final class FailoverStreamingChatModel implements StreamingChatModel {
         private void pass(StreamingHandle handle, Attempt.Output output) {
             if (handle != null) this.handle = handle;
             try {
-                begun = true;
-                attempt.commit(output);
+                attempt.commit(() -> {
+                    begun = true;   // not before the commit, it fails if this attempt has been given up
+                    output.write();
+                });
             } catch (CancellationException e) {   // too late, another model is answering
                 stopPaying();
                 throw e;

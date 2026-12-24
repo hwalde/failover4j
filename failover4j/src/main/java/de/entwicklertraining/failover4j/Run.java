@@ -53,10 +53,11 @@ final class Run<R, T> {
         Instant patienceEnds = start.plus(settings.patience());
         int round = 0;
         while (true) {
+            Instant roundStart = settings.time().now();
             Result<T> result = askEveryRouteOnce();
             if (result != null) return result;
 
-            Instant next = nextRound(++round);
+            Instant next = nextRound(++round, roundStart);
             if (outOfTime || next == null || next.isAfter(patienceEnds)) throw nobodyAnswered(earliestReopening());
             sleep(Duration.between(settings.time().now(), next));
         }
@@ -66,8 +67,11 @@ final class Run<R, T> {
      * When it is worth asking everybody again. Null if waiting changes nothing. A little chance is part of it, because
      * hundreds of calls may be waiting for the same route.
      */
-    private Instant nextRound(int round) {
+    private Instant nextRound(int round, Instant roundStart) {
         Instant now = settings.time().now();
+        if (routes.stream().anyMatch(route -> reopenedSince(roundStart, route))) {
+            return now.plus(settings.backoff().delay(1, null));
+        }
         Instant reopening = earliestReopening();
         if (reopening == null) return null;
         Instant atReopening = reopening.plus(settings.backoff().delay(1, null));
@@ -75,6 +79,13 @@ final class Run<R, T> {
         // A mere cooldown is a guess, so have a look earlier, but less and less often.
         Instant earlier = now.plus(settings.backoff().delay(round, null));
         return earlier.isBefore(atReopening) ? earlier : atReopening;
+    }
+
+    /** Its time was up while we were still busy with the others. */
+    private boolean reopenedSince(Instant roundStart, Route<R> route) {
+        Block block = health.block(route);
+        return block != null && !block.kind().needsHuman() && !block.isActive(settings.time().now())
+                && !block.until().isBefore(roundStart);
     }
 
     /** Returns null if no route answered. */
@@ -130,8 +141,7 @@ final class Run<R, T> {
                 return new Result<>(value, route.name(), since(start), failures);
             } catch (Exception error) {
                 attempt.close();
-                OutputFailedException output = OutputFailedException.in(error);
-                if (output != null) throw original(output.reason());   // the user has left, the provider did its job
+                if (attempt.outputFailure != null) throw original(attempt.outputFailure);   // the user has left, the provider did its job
                 if (settings.callerThread() && Thread.currentThread().isInterrupted()) throw interrupted(error);
                 Failure failure = settings.classify(error);
                 if (failure.kind() == FailureKind.CANCELLED) throw original(error);
@@ -285,6 +295,7 @@ final class Run<R, T> {
         final CompletableFuture<Void> settled = new CompletableFuture<>();
         final Duration limit;
         volatile long tokens;
+        volatile Exception outputFailure;
         private final String route;
         private final int number;
         private final Instant startedAt;
@@ -322,6 +333,7 @@ final class Run<R, T> {
             try {
                 output.write();
             } catch (Exception e) {
+                outputFailure = e;   // remembered here, because the client may replace the exception by one of its own
                 throw new OutputFailedException(e);
             }
         }

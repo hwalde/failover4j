@@ -147,6 +147,8 @@ After you topped up the credit: `failover.reset("openai")`. Or wait, within 15 m
 Blocks are kept in memory, so each instance learns on its own. Usually that is good enough. If not, implement
 `BlockStore`: three methods. [`JdbcBlockStore`](../failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/JdbcBlockStore.java)
 does it with a table and is tested, copy it. A broken store never takes your calls down, it is treated as empty.
+Failover4J reads and then writes, without a lock. If a call fails in the very moment in which you block a route by hand, the
+call may win, so look at `status()` afterwards.
 
 ## Test your failover before you need it
 
