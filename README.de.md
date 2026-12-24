@@ -2,10 +2,10 @@
 
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">中文</a> · <b>Deutsch</b></p>
 
-<h3 align="center">Failover ist eine <code>for</code>-Schleife.<br>Schwer ist nur die Frage, <i>warum</i> der Aufruf gescheitert ist.</h3>
+<h3 align="center">Failover ist eine <code>for</code>-Schleife.<br>Schwer ist das <i>Warum</i>.</h3>
 
-<p align="center">Failover4J beantwortet sie für deine LLM-Aufrufe. Deinen Client behältst du.<br>
-Java 21 · keine Abhängigkeiten · MIT</p>
+<p align="center">Failover4J findet heraus, warum dein LLM-Aufruf gescheitert ist, und reagiert passend. Deinen Client behältst du.<br>
+Java 21 · Kern ohne Abhängigkeiten · MIT</p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/failover-de-dark.svg">
@@ -19,7 +19,9 @@ String answer = models.call(model -> ask(model, "Welche Flüge gehen heute nach 
 ```
 
 `ask` ist dein Code. Darin steckt Spring AI, LangChain4j, OpenRouter4J, ein offizielles SDK oder ein einfacher `HttpClient`.
-Deine Anfrage bekommt Failover4J nie zu sehen. Es schaut sich nur an, was zurückkommt.
+So aufgerufen bekommt Failover4J deine Anfrage nie zu sehen. Es schaut sich nur an, was zurückkommt.
+
+**[Sieh dir sieben Arten zu scheitern an, ohne Schlüssel →](#sieben-arten-zu-scheitern-ohne-schlüssel)**
 
 ## Diese Schleife hast du wahrscheinlich schon selbst geschrieben
 
@@ -44,7 +46,7 @@ Library: **Erst fragen, warum. Dann reagieren.**
 
 ## Was wann passiert
 
-| Was ist schiefgegangen? | Wie sieht es aus? | Was tut Failover4J? | Wird der Weg gesperrt? |
+| Was ist schiefgegangen? | Wie sieht es aus? | Was tut Failover4J? | Wird die Route gesperrt? |
 |---|---|---|---|
 | Limit erreicht | `429` | wartet so lange, wie `Retry-After` sagt, oder wechselt, wenn das mehr als 5 s sind | kurz |
 | Anbieter gestört | `500`, `503`, `529`, Verbindung weg | fragt noch zweimal mit Exponential Backoff und Jitter, dann wechselt es | 1 min, verdoppelt sich bis 15 |
@@ -53,9 +55,12 @@ Library: **Erst fragen, warum. Dann reagieren.**
 | Dein Konto | `401`, `402`, `403` und `429` ohne Guthaben | wechselt sofort und **gibt dir einmal Bescheid** | bis behoben, prüft alle 15 min |
 | Modell abgeschaltet | `404`, „not a valid model ID“ | wechselt sofort und **gibt dir einmal Bescheid** | bis behoben, prüft alle 15 min |
 | Chatverlauf zu lang | `400`, `413` | fragt das nächste Modell, vielleicht passt bei ihm mehr hinein | nein |
+| Modell kann es nicht | keine Tools, keine Bilder | fragt das nächste Modell | nein |
 | Modell weigert sich | Inhaltsfilter | fragt das nächste Modell | nein |
 | Antwort taugt nichts | `200`, leer, kaputtes JSON, deine eigene Prüfung | sagt dem nächsten Modell, was falsch war | nein |
 | **Deine Anfrage ist falsch** | `400` | **hört auf** und wirft deine ursprüngliche Exception | nein |
+
+Der Bescheid steht als `ERROR` in deinem Log. Mit `onAlert` wird eine Mail daraus oder was immer du liest.
 
 Die letzte Zeile ist wichtiger, als sie aussieht. Sperrst du einen Anbieter wegen deines eigenen Tippfehlers, fehlt er auch
 allen anderen Benutzern.
@@ -65,11 +70,14 @@ Guthaben als `400`. Gemini meldet einen falschen Schlüssel als `400`, und sein 
 exceeded your current quota, please check your plan and billing details“. Das klingt nach leerem Konto und ist keins.
 [Alle Gründe und woran sie erkannt werden (englisch) →](docs/failures.md)
 
-## In einer halben Minute ansehen, ohne Schlüssel
+## Sieben Arten zu scheitern, ohne Schlüssel
+
+Du brauchst JDK 21 und Maven. Die Demo spielt die Anbieter nur nach: kein Netz, kein Schlüssel, keine Kosten. Der erste Build
+lädt die Abhängigkeiten herunter.
 
 ```bash
 git clone https://github.com/hwalde/failover4j.git && cd failover4j
-mvn -q install -DskipTests
+mvn -q -pl failover4j-examples -am install -DskipTests
 mvn -q -pl failover4j-examples exec:java
 ```
 
@@ -83,8 +91,8 @@ mvn -q -pl failover4j-examples exec:java
 
 ## Mit dem, was du schon hast
 
-> Failover4J liegt noch nicht auf Maven Central. Bis zum ersten Release bringt das `mvn install` von oben die Version
-> `0.1.0` in dein lokales Repository.
+> Failover4J liegt noch nicht auf Maven Central. Bis zum ersten Release bringt `mvn install -DskipTests` in
+> einem Checkout die Version `0.1.0` in dein lokales Repository.
 
 ```xml
 <dependency>
@@ -106,14 +114,14 @@ ChatClient chat = ChatClient.create(FailoverChatModel.of(openAi, anthropic));
 Assistant assistant = AiServices.create(Assistant.class, FailoverChatModel.of(openAi, anthropic));
 ```
 
-**OpenRouter4J.** Der Weg ist der Name des Modells.
+**OpenRouter4J.** Die Route ist der Name des Modells.
 
 ```java
 String answer = models.call(model -> client.chat().completion()
         .model(model).addMessage("user", question).execute().assistantMessage());
 ```
 
-**Ohne SDK.** Der Weg ist ein eigenes Record, und ein einziger Aufruf macht aus einer schlechten Antwort eine Exception, die
+**Ohne SDK.** Die Route ist ein eigenes Record, und ein einziger Aufruf macht aus einer schlechten Antwort eine Exception, die
 Failover4J versteht.
 
 ```java
@@ -147,11 +155,11 @@ List<String> ideas = models.call((model, attempt) -> {
 ```
 
 **Streamen.** Bis zum ersten Token darf jeder einspringen. Danach kann es niemand mehr, denn dein Benutzer hat schon einen
-halben Satz gelesen. `commit()` markiert diesen Moment. Verspätete Tokens eines Modells, das schon aufgegeben wurde, kommen
-nie durch.
+halben Satz gelesen. `commit` markiert diesen Moment. Verspätete Tokens eines Modells, das schon aufgegeben wurde, kommen nie
+durch, und schließt dein Benutzer den Browser, bekommt nicht der Anbieter die Schuld.
 
 ```java
-models.call((model, attempt) -> stream(model, prompt, token -> { attempt.commit(); print(token); }));
+models.call((model, attempt) -> stream(model, prompt, token -> attempt.commit(() -> print(token))));
 ```
 
 **Wissen, was los ist.** `llm.status()` für deine Statusseite, `onEvent` für deine Metriken und eine Exception, die dir alles
@@ -167,7 +175,7 @@ AllRoutesFailedException: No route answered within 3.3 s:
 [Alle Einstellungen mit ihren Vorgaben (englisch) →](docs/configuration.md) · [Rezepte: Batch-Jobs, Metriken, gemeinsamer
 Zustand im Cluster, Failover testen (englisch) →](docs/recipes.md)
 
-## Warum du dich darauf verlassen kannst
+## Woher es kommt, und wie du es nachprüfst
 
 Das hier ist mein dritter Anlauf. Der erste läuft bis heute in einer Anwendung von mir, die an 25 verschiedenen Stellen ein
 LLM fragt. Von ihm stammt der größte Teil der Tabelle oben. Der zweite wollte alles können: Datenbank, Rate-Limits für den
@@ -175,7 +183,7 @@ ganzen Cluster, Tokenizer, ein Schema für Thinking-Budgets. Fertig geworden ist
 
 Diese Version macht nur eine Sache, und wie gut, kannst du nachprüfen:
 
-- **Mehr als 180 Tests** laufen bei jedem Push, ohne einen einzigen Anbieter zu fragen. Wo es auf Zeit ankommt, ist die Uhr
+- **Mehr als 200 Tests** laufen bei jedem Push, ohne einen einzigen Anbieter zu fragen. Wo es auf Zeit ankommt, ist die Uhr
   gestellt.
 - **Echte SDKs, die wirklich scheitern.** openai-java, anthropic-java, google-genai, Bedrock und OpenRouter4J laufen gegen
   einen Server, der sich auf Kommando danebenbenimmt: je zehn Arten von Fehlern, und jede muss erkannt werden. Spring AI und
@@ -193,8 +201,8 @@ Es bleibt trotzdem Version 0.1.0. Bis 1.0 kann sich die API noch ändern, und da
 Tabelle oben müsstest du selbst schreiben, für jeden Anbieter. Wenn du auf deiner Seite Anfragen begrenzen willst, nimm sie
 *im* Lambda, das passt gut zusammen.
 
-**LangChain4j hat doch selbst einen Failover-Router?** Ja, als Beta im Community-Repository. Stand Dezember 2026 sperrt er ein
-Modell nach jedem Fehler, auch nach deiner eigenen falschen Anfrage, und warum etwas gescheitert ist, unterscheidet er nicht.
+**LangChain4j hat doch selbst einen Failover-Router?** Ja, als Beta im Community-Repository. Stand Dezember 2026
+([Dokumentation](https://github.com/langchain4j/langchain4j/blob/main/docs/docs/integrations/model-router/model-router.md)) sperrt er ein Modell nach jedem Fehler, auch nach deiner eigenen falschen Anfrage, und warum etwas gescheitert ist, unterscheidet er nicht.
 Wenn du nur LangChain4j benutzt und dir das reicht, nimm ihn.
 
 **OpenRouter wechselt doch schon für mich.** Stimmt, und das solltest du nutzen. Nur: Wer ersetzt OpenRouter, wenn dort dein

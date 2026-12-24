@@ -2,8 +2,11 @@ package de.entwicklertraining.failover4j;
 
 import java.time.Duration;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 final class Text {
+
+    private static final Pattern SECRETS = Pattern.compile("(?i)([?&]key=|bearer\\s+|\\bsk-|\\bAIza)[^\\s&\"',}]{6,}");
 
     private Text() {
     }
@@ -16,10 +19,10 @@ final class Text {
         return minutes < 120 ? minutes + " min" : d.toHours() + " h";
     }
 
-    /** One line, not endless: provider errors can carry whole HTML pages. */
+    /** One line without keys, and not endless: provider errors can carry whole HTML pages. */
     static String shorten(String text) {
         if (text == null) return "";
-        String line = text.replaceAll("\\s+", " ").strip();
+        String line = SECRETS.matcher(text).replaceAll("$1***").replaceAll("\\s+", " ").strip();
         return line.length() <= 300 ? line : line.substring(0, 297) + "...";
     }
 }

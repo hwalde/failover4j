@@ -208,6 +208,13 @@ class FailoverChatModelTest {
     }
 
     @Test
+    void everyPieceOfAStreamSaysWhoAnswered() {
+        provider.reply("openai", Reply.error(503, ""));
+        assertThat(FailoverChatModel.of(routes().build()).stream(new Prompt("hi")).collectList().block())
+                .allMatch(chunk -> "anthropic".equals(chunk.getMetadata().get(FailoverChatModel.ROUTE)));
+    }
+
+    @Test
     void switchesIfTheStreamBreaksBeforeTheFirstToken() {
         provider.reply("openai", Reply.brokenAfter(""));
         assertThat(String.join("", FailoverChatModel.of(routes().build()).stream("hi").collectList().block()))

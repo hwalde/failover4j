@@ -69,15 +69,15 @@ final class Run<R, T> {
         Set<Route<R>> lastResort = new LinkedHashSet<>();
         for (int i = 0; i < routes.size() && !outOfTime; i++) {
             Route<R> route = routes.get(i);
-            Health.Gate gate = health.enter(route);
-            if (gate == Health.Gate.OPEN) {
+            Health.Entry entry = health.enter(route);
+            if (entry.gate() == Health.Gate.OPEN) {
                 try {
                     Result<T> result = ask(route, settings.retries(), anotherRouteAfter(i, lastResort));
                     if (result != null) return result;
                 } finally {
-                    health.leave(route);
+                    health.leave(route, entry);
                 }
-            } else if (gate == Health.Gate.RATHER_NOT) {
+            } else if (entry.gate() == Health.Gate.RATHER_NOT) {
                 lastResort.add(route);
             } else {
                 skipped(route);
@@ -117,6 +117,9 @@ final class Run<R, T> {
                 return new Result<>(value, route.name(), since(start), failures);
             } catch (Exception error) {
                 attempt.close();
+                OutputFailedException output = OutputFailedException.in(error);
+                if (output != null) throw original(output.reason());   // the user has left, the provider did its job
+                if (settings.callerThread() && Thread.currentThread().isInterrupted()) throw interrupted(error);
                 Failure failure = settings.classify(error);
                 if (failure.kind() == FailureKind.CANCELLED) throw original(error);
                 if (failure.kind() == FailureKind.UNUSABLE) feedback = failure.message();
@@ -128,12 +131,13 @@ final class Run<R, T> {
 
                 if (delay == null) {
                     // Cut short by the total time: the route never had a fair chance.
-                    boolean fair = failure.kind() != FailureKind.TIMEOUT || fullTime || !attempt.timedOut();
+                    boolean fair = failure.kind() != FailureKind.TIMEOUT || fullTime;
                     if (fair) health.blockFor(route, failure);
                     if (reaction == Reaction.ABORT) throw original(error);
                     return null;
                 }
                 if (delay.isPositive()) sleep(delay);
+                if (health.isClosed(route)) return null;
             }
         }
     }
@@ -198,12 +202,16 @@ final class Run<R, T> {
     private RuntimeException original(Exception error) {
         if (error instanceof InterruptedException) {
             Thread.currentThread().interrupt();
-            CancellationException cancelled = new CancellationException("The call was interrupted");
-            cancelled.initCause(error);
-            return cancelled;
+            return interrupted(error);
         }
         if (!settings.callerThread() && error.getSuppressed().length == 0) error.addSuppressed(new CalledFrom());
         return error instanceof RuntimeException runtime ? runtime : new CallAbortedException(error);
+    }
+
+    private static CancellationException interrupted(Exception error) {
+        CancellationException cancelled = new CancellationException("The call was interrupted");
+        cancelled.initCause(error);
+        return cancelled;
     }
 
     private AllRoutesFailedException nobodyAnswered(Instant reopening) {
@@ -212,12 +220,12 @@ final class Run<R, T> {
                 since(start), outOfTime);
     }
 
-    /** Null if a route is open anyway, or if only a human can open one. */
+    /** When the first blocked route comes back. Null if there is none, or if only a human can open it. */
     private Instant earliestReopening() {
         Instant earliest = null;
         for (Route<R> route : routes) {
             Block block = health.block(route);
-            if (block == null || !block.isActive(settings.time().now())) return null;
+            if (block == null || !block.isActive(settings.time().now())) continue;
             if (!block.kind().needsHuman() && (earliest == null || block.until().isBefore(earliest))) {
                 earliest = block.until();
             }
@@ -283,10 +291,6 @@ final class Run<R, T> {
             return state.compareAndSet(State.OPEN, State.GIVEN_UP);
         }
 
-        boolean timedOut() {
-            return state.get() == State.GIVEN_UP;
-        }
-
         /** Whatever still arrives from this attempt comes too late. */
         void close() {
             state.compareAndSet(State.OPEN, State.CLOSED);
@@ -300,6 +304,16 @@ final class Run<R, T> {
         public void commit() {
             if (state.compareAndSet(State.OPEN, State.COMMITTED)) settled.complete(null);
             else if (!isCommitted()) throw new CancellationException("Too late, this attempt has been given up");
+        }
+
+        @Override
+        public void commit(Output output) {
+            commit();
+            try {
+                output.write();
+            } catch (Exception e) {
+                throw new OutputFailedException(e);
+            }
         }
 
         @Override

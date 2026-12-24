@@ -4,6 +4,7 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.file.FileSystemException;
+import java.time.DateTimeException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
@@ -23,6 +24,11 @@ final class Classifier {
             "context_length_exceeded", "context length", "context window", "maximum context", "context_window",
             "prompt is too long", "prompt_too_long", "input is too long", "input length and", "exceeds the maximum number of tokens",
             "input token count", "request_too_large", "reduce the length of the messages");
+
+    private static final Pattern NOT_SUPPORTED = any(
+            "no endpoints found that support", "no endpoints found that can handle", "does not support tool",
+            "does not support image", "does not support audio", "does not support video", "does not support file",
+            "image input is not supported", "tool use is not supported");
 
     private static final Pattern REFUSED = any(
             "content_filter", "content_policy", "misalignment_policy_violation",
@@ -44,7 +50,7 @@ final class Classifier {
             "model_not_found", "not a valid model id", "no endpoints found", "no allowed providers",
             "model_decommissioned", "deploymentnotfound", "model does not exist",
             "invalid_model", "unknown model", "blocked by guardrail", "has been retired", "no longer available", "invalid model id",
-            "model identifier is invalid", "on-demand throughput isn");
+            "model identifier is invalid", "access to the model", "access to model", "on-demand throughput isn");
 
     private static final Pattern RATE = any(
             "rate limit", "rate_limit", "ratelimit", "too many requests", "too many tokens", "throttlingexception",
@@ -66,6 +72,10 @@ final class Classifier {
         List<Throwable> chain = chain(error);
         FailureKind own = ourOwn(chain);
         if (own != null) return new Failure(own, null, message(error, chain), null, error);
+
+        if (chain.stream().anyMatch(Classifier::isUnreadableAnswer)) {
+            return new Failure(FailureKind.UNUSABLE, null, message(error, chain), null, error);
+        }
 
         ErrorDetails details = ErrorDetails.of(chain);
         FailureKind kind = details.status() != null && details.status() >= 400
@@ -91,6 +101,7 @@ final class Classifier {
     private static FailureKind byStatus(int status, String text) {
         if (status < 500) {
             if (status != 429 && CONTEXT.matcher(text).find()) return FailureKind.CONTEXT_TOO_LONG;
+            if (status != 429 && NOT_SUPPORTED.matcher(text).find()) return FailureKind.NOT_SUPPORTED;
             if (status != 429 && REFUSED.matcher(text).find()) return FailureKind.REFUSED;
             if (ACCOUNT.matcher(text).find()) return FailureKind.ACCOUNT;
             if (status != 429 && MODEL.matcher(text).find()) return FailureKind.MODEL_NOT_FOUND;
@@ -106,9 +117,19 @@ final class Classifier {
         };
     }
 
+    /**
+     * A 403 that says nothing about keys or credit may concern a single model. Blocking the whole account for it would
+     * take the other models away as well.
+     */
+    static boolean concernsTheWholeAccount(Failure failure) {
+        return failure.status() == null || failure.status() != 403
+                || ACCOUNT.matcher(failure.message().toLowerCase(java.util.Locale.ROOT)).find();
+    }
+
     private static FailureKind withoutStatus(List<Throwable> chain, String text) {
         FailureKind byType = byType(chain);
-        if (byType == FailureKind.UNUSABLE || byType == FailureKind.BAD_REQUEST) return byType;
+        if (byType == FailureKind.BAD_REQUEST) return byType;
+        if (NOT_SUPPORTED.matcher(text).find()) return FailureKind.NOT_SUPPORTED;
         if (CONTEXT.matcher(text).find()) return FailureKind.CONTEXT_TOO_LONG;
         if (REFUSED.matcher(text).find()) return FailureKind.REFUSED;
         if (ACCOUNT.matcher(text).find()) return FailureKind.ACCOUNT;
@@ -135,12 +156,6 @@ final class Classifier {
     private static FailureKind byType(Throwable error) {
         String name = error.getClass().getName();
         String simple = error.getClass().getSimpleName();
-        // The answer was supposed to be JSON. Before IOException, because Jackson 2 extends it.
-        if (name.startsWith("com.fasterxml.jackson.") || name.startsWith("tools.jackson.")
-                || name.startsWith("com.google.gson.") || name.startsWith("jakarta.json.")
-                || name.equals("org.json.JSONException")) {
-            return FailureKind.UNUSABLE;
-        }
         if (simple.startsWith("RateLimit") || simple.startsWith("Throttling")) return FailureKind.RATE_LIMITED;
         if (simple.startsWith("Authentication") || simple.startsWith("AccessDenied")) return FailureKind.ACCOUNT;
         if (simple.equals("ModelNotFoundException")) return FailureKind.MODEL_NOT_FOUND;
@@ -160,8 +175,18 @@ final class Classifier {
         return null;
     }
 
+    /** The answer was supposed to be JSON, a number, a date or an enum, and is not. */
+    private static boolean isUnreadableAnswer(Throwable error) {
+        String name = error.getClass().getName();
+        return name.startsWith("com.fasterxml.jackson.") || name.startsWith("tools.jackson.")
+                || name.startsWith("com.google.gson.") || name.startsWith("jakarta.json.")
+                || name.equals("org.json.JSONException")
+                || error instanceof NumberFormatException || error instanceof DateTimeException
+                || error instanceof IllegalArgumentException && String.valueOf(error.getMessage()).startsWith("No enum constant");
+    }
+
     /** Asking another provider does not repair a NullPointerException. */
-    private static boolean isProgrammingError(Throwable error) {
+    static boolean isProgrammingError(Throwable error) {
         return error instanceof NullPointerException || error instanceof ClassCastException
                 || error instanceof IllegalArgumentException || error instanceof IllegalStateException
                 || error instanceof IndexOutOfBoundsException || error instanceof UnsupportedOperationException

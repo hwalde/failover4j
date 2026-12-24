@@ -182,4 +182,51 @@ class ThreadsTest {
         })).isInstanceOf(AllRoutesFailedException.class);
         assertThat(llm.status()).allMatch(RouteStatus::available);
     }
+
+    @Test
+    void aClosedBrowserIsNotTheProvidersFault() {
+        Failover<String> llm = Failover.of("a", "b");
+        java.io.IOException brokenPipe = new java.io.IOException("Broken pipe");
+        assertThatThrownBy(() -> llm.call((route, attempt) -> {
+            try {
+                attempt.commit(() -> { throw brokenPipe; });
+            } catch (RuntimeException e) {
+                throw new IllegalStateException("the client wraps it", e);
+            }
+            return route;
+        })).isInstanceOf(CallAbortedException.class).hasCause(brokenPipe);
+        assertThat(llm.status()).allMatch(RouteStatus::available);
+    }
+
+    @Test
+    void aTimeoutOfTheFutureStopsTheRequest() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch requestStopped = new CountDownLatch(1);
+        Failover.of("a").callAsync(route -> hang(started, requestStopped)).orTimeout(100, java.util.concurrent.TimeUnit.MILLISECONDS);
+        requestStopped.await();
+    }
+
+    @Test
+    void aClientTimeoutWithTheRestOfTheTotalTimeIsNotTheRoutesFault() {
+        Failover<String> llm = Failover.<String>builder().route("a").runInCallerThread().totalTimeout(Duration.ofMillis(100)).build();
+        assertThatThrownBy(() -> llm.call((route, attempt) -> {
+            Thread.sleep(attempt.timeLeft());
+            throw new java.net.SocketTimeoutException("Read timed out");
+        })).isInstanceOf(AllRoutesFailedException.class);
+        assertThat(llm.status()).allMatch(RouteStatus::available);
+    }
+
+    @Test
+    void anInterruptOnTheCallersThreadEndsTheCallWhateverTheClientMakesOfIt() {
+        Failover<String> llm = Failover.<String>builder().route("a").route("b").runInCallerThread().build();
+        List<String> asked = new CopyOnWriteArrayList<>();
+        assertThatThrownBy(() -> llm.call(route -> {
+            asked.add(route);
+            Thread.currentThread().interrupt();
+            throw new java.io.InterruptedIOException("interrupted");
+        })).isInstanceOf(CancellationException.class);
+        assertThat(Thread.interrupted()).isTrue();
+        assertThat(asked).containsExactly("a");
+        assertThat(llm.status()).allMatch(RouteStatus::available);
+    }
 }

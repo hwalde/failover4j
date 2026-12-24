@@ -23,6 +23,13 @@ public record Block(FailureKind kind, String reason, Instant since, Instant unti
         Objects.requireNonNull(until, "until");
     }
 
+    static final String BY_HAND = "blocked by hand";
+
+    /** Such a block ends when its time is up or when you reset it, and not because a call happened to work. */
+    boolean isByHand() {
+        return BY_HAND.equals(reason);
+    }
+
     public boolean isActive(Instant now) {
         return now.isBefore(until);
     }

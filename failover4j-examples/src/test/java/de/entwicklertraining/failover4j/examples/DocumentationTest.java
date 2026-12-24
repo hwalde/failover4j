@@ -164,8 +164,7 @@ class DocumentationTest {
         String answer = models.call((model, attempt) -> {
             StringBuilder text = new StringBuilder();
             Consumer<String> onToken = token -> {
-                attempt.commit();
-                page.append(token);
+                attempt.commit(() -> page.append(token));
                 text.append(token);
             };
             onToken.accept("Hel");

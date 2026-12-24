@@ -10,8 +10,8 @@ import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Consumer;
 
@@ -29,6 +29,10 @@ final class Health {
 
     private static final System.Logger LOG = System.getLogger("de.entwicklertraining.failover4j");
     private static final int UNUSABLE_ANSWERS_BEFORE_ALERT = 3;
+    /** A probe may be a long stream. After that somebody else may try. */
+    private static final Duration LONGEST_PROBE = Duration.ofMinutes(10);
+    /** Some providers name the end of the month. Better to have a look every hour. */
+    private static final Duration LONGEST_RETRY_AFTER = Duration.ofHours(1);
 
     private final Settings settings;
     private final Map<String, Memory> memories = new ConcurrentHashMap<>();
@@ -38,16 +42,31 @@ final class Health {
         this.settings = settings;
     }
 
-    Gate enter(Route<?> route) {
-        Block block = block(route);
-        if (block == null) return Gate.OPEN;
-        if (block.isActive(settings.time().now())) return block.strict() ? Gate.CLOSED : Gate.RATHER_NOT;
-        // The time is up. One call finds out whether the route works again, the others do not have to wait for it.
-        return memory(route).probing.compareAndSet(false, true) ? Gate.OPEN : Gate.RATHER_NOT;
+    /** @param probe set if this call finds out for all others whether the route works again */
+    record Entry(Gate gate, Instant probe) {
     }
 
-    void leave(Route<?> route) {
-        memory(route).probing.set(false);
+    Entry enter(Route<?> route) {
+        Block block = block(route);
+        if (block == null) return new Entry(Gate.OPEN, null);
+        Instant now = settings.time().now();
+        if (block.isActive(now)) return new Entry(block.strict() ? Gate.CLOSED : Gate.RATHER_NOT, null);
+        // The time is up. One call finds out whether the route works again, the others do not have to wait for it.
+        AtomicReference<Instant> probing = memory(route).probing;
+        Instant running = probing.get();
+        boolean mayProbe = running == null || running.plus(LONGEST_PROBE).isBefore(now);
+        return mayProbe && probing.compareAndSet(running, now)
+                ? new Entry(Gate.OPEN, now) : new Entry(Gate.RATHER_NOT, null);
+    }
+
+    void leave(Route<?> route, Entry entry) {
+        if (entry.probe() != null) memory(route).probing.compareAndSet(entry.probe(), null);
+    }
+
+    /** Somebody else may have learned in the meantime that asking is pointless. */
+    boolean isClosed(Route<?> route) {
+        Block block = block(route);
+        return block != null && block.strict() && block.isActive(settings.time().now());
     }
 
     /** The block that weighs most, possibly an expired one, or null. */
@@ -91,7 +110,10 @@ final class Health {
                             + " answers were all rejected. Check the prompt and your own check.");
                 }
             }
-            case REFUSED, CONTEXT_TOO_LONG, BAD_REQUEST -> providerIsAlive(route, startedAt);
+            case REFUSED, CONTEXT_TOO_LONG, NOT_SUPPORTED -> providerIsAlive(route, startedAt);
+            case BAD_REQUEST -> {   // without a status it is a bug in your code and says nothing about the provider
+                if (failure.status() != null) providerIsAlive(route, startedAt);
+            }
             default -> { }
         }
     }
@@ -104,8 +126,10 @@ final class Health {
             case UNTIL_FIXED -> {
                 Instant now = settings.time().now();
                 boolean account = failure.kind() == FailureKind.ACCOUNT;
-                String key = account ? route.accountKey() : route.key();
+                String key = account && Classifier.concernsTheWholeAccount(failure) ? route.accountKey() : route.key();
+                Block previous = load(key);
                 save(key, route, new Block(failure.kind(), failure.message(), now, now.plus(settings.recheck()), 1, true));
+                if (previous != null && previous.kind() == failure.kind()) return;   // the same incident as before
                 alert(key, route, failure, account
                         ? "Check the API key, the credit and the limits of the account."
                         : "Check the model name, and whether the model has been retired.");
@@ -120,6 +144,7 @@ final class Health {
         if (previous != null) level = previous.isActive(now) ? previous.level() : previous.level() + 1;
         Duration pause = failure.retryAfter();
         boolean strict = pause != null;
+        if (strict && pause.compareTo(LONGEST_RETRY_AFTER) > 0) pause = LONGEST_RETRY_AFTER;
         if (pause == null) {
             long factor = 1L << Math.min(level - 1, 20);
             pause = settings.cooldown().multipliedBy(factor);
@@ -130,7 +155,7 @@ final class Health {
 
     void blockByHand(Route<?> route, Duration duration) {
         Instant now = settings.time().now();
-        save(route.key(), route, new Block(FailureKind.UNAVAILABLE, "blocked by hand", now, now.plus(duration), 1, true));
+        save(route.key(), route, new Block(FailureKind.UNAVAILABLE, Block.BY_HAND, now, now.plus(duration), 1, true));
     }
 
     void reset(Route<?> route) {
@@ -153,7 +178,8 @@ final class Health {
         boolean recovered = false;
         for (String key : new TreeSet<>(List.of(route.key(), route.accountKey()))) {
             Block block = load(key);
-            if (block != null && !startedAt.isBefore(block.since())) {
+            boolean byHand = block != null && block.isByHand() && block.isActive(settings.time().now());
+            if (block != null && !byHand && !startedAt.isBefore(block.since())) {
                 remove(key);
                 recovered = true;
             }
@@ -166,6 +192,10 @@ final class Health {
     }
 
     private void save(String key, Route<?> route, Block block) {
+        Block current = load(key);
+        // A call that was already on its way must not soften what is known for sure.
+        if (current != null && current.strict() && current.isActive(block.since()) && !block.isByHand()
+                && (!block.strict() || block.until().isBefore(current.until()))) return;
         try {
             settings.store().put(key, block);
         } catch (RuntimeException e) {
@@ -235,7 +265,7 @@ final class Health {
         private static final int SAMPLES = 5;
         private static final int MIN_TOKENS = 50;   // short answers say nothing about speed
 
-        final AtomicBoolean probing = new AtomicBoolean();
+        final AtomicReference<Instant> probing = new AtomicReference<>();
         final AtomicInteger unusable = new AtomicInteger();
         final LongAdder successes = new LongAdder();
         final LongAdder failures = new LongAdder();
@@ -258,7 +288,7 @@ final class Health {
         synchronized void forget() {
             speeds.clear();
             unusable.set(0);
-            probing.set(false);
+            probing.set(null);
         }
     }
 }

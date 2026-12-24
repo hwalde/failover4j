@@ -12,6 +12,8 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.PartialResponse;
+import dev.langchain4j.model.chat.response.PartialResponseContext;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.model.openai.OpenAiStreamingChatModel;
@@ -190,5 +192,84 @@ class FailoverChatModelTest {
         provider.reply("openai", Reply.error(503, ""));
         provider.reply("anthropic", Reply.error(529, "overloaded"));
         assertThatThrownBy(() -> stream(FailoverStreamingChatModel.of(streaming))).isInstanceOf(AllRoutesFailedException.class);
+    }
+
+    // ---- the user's handler ----
+
+    @Test
+    void cancellingFromTheHandlerEndsTheCallAndReleasesTheRoute() throws Exception {
+        Failover<StreamingChatModel> llm = Failover.<StreamingChatModel>builder().retries(0)
+                .cooldown(Duration.ofMillis(50), Duration.ofMillis(50))
+                .route("openai", streaming.routes().get(0)).route("anthropic", streaming.routes().get(1)).build();
+        provider.reply("openai", Reply.error(503, ""));
+        stream(FailoverStreamingChatModel.of(llm));
+        provider.reply("openai", Reply.ok("hello again"));
+        Thread.sleep(100);   // the cooldown is over, the next call is the probe
+
+        CompletableFuture<Void> cancelled = new CompletableFuture<>();
+        List<Object> unexpected = new CopyOnWriteArrayList<>();
+        FailoverStreamingChatModel.of(llm).chat("hi", new StreamingChatResponseHandler() {
+            @Override
+            public void onPartialResponse(PartialResponse partial, PartialResponseContext context) {
+                context.streamingHandle().cancel();
+                cancelled.complete(null);
+            }
+
+            @Override
+            public void onCompleteResponse(ChatResponse response) {
+                unexpected.add(response);
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                unexpected.add(error);
+            }
+        });
+        cancelled.get();
+        Thread.sleep(200);
+        assertThat(unexpected).isEmpty();
+        assertThat(llm.status()).allMatch(status -> status.available());
+        provider.asked.clear();
+        stream(FailoverStreamingChatModel.of(llm));
+        assertThat(provider.asked).as("the cancelled call was the probe and has released the route").containsExactly("openai");
+    }
+
+    @Test
+    void aHandlerThatFailsAtTheEndHearsAboutIt() throws Exception {
+        CompletableFuture<Throwable> heard = new CompletableFuture<>();
+        FailoverStreamingChatModel.of(streaming).chat("hi", new StreamingChatResponseHandler() {
+            @Override
+            public void onCompleteResponse(ChatResponse response) {
+                throw new IllegalStateException("could not save");
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                heard.complete(error);
+            }
+        });
+        assertThat(heard.get()).hasMessage("could not save");
+    }
+
+    @Test
+    void aHandlerThatFailsInBetweenBlocksNobody() throws Exception {
+        CompletableFuture<Throwable> heard = new CompletableFuture<>();
+        FailoverStreamingChatModel.of(streaming).chat("hi", new StreamingChatResponseHandler() {
+            @Override
+            public void onPartialResponse(String token) {
+                throw new java.io.UncheckedIOException(new java.io.IOException("Broken pipe"));
+            }
+
+            @Override
+            public void onCompleteResponse(ChatResponse response) {
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                heard.complete(error);
+            }
+        });
+        assertThat(heard.get()).isInstanceOf(java.io.UncheckedIOException.class);
+        assertThat(streaming.status()).allMatch(status -> status.available());
     }
 }

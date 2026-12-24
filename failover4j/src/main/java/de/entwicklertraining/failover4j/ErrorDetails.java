@@ -43,11 +43,15 @@ record ErrorDetails(Integer status, String text, Duration retryAfter) {
             Pattern.compile("\\bstatus(?: ?code)?[ :=]+([45]\\d\\d)\\b"),
             Pattern.compile("\"(?:code|status)\"\\s*:\\s*\"?([45]\\d\\d)\\b"));
 
+    /** An IllegalStateException("HTTP 503") is a home-made client. "order 17 has status 404" is something else. */
+    private static final Pattern STATUS_AT_THE_BEGINNING =
+            Pattern.compile("^\\s*(?:http |status |http status )?([45]\\d\\d)\\b");
+
     private static final Pattern RETRY_IN_TEXT = Pattern.compile(
-            "(?:\"?retrydelay\"?\\s*[:=]\\s*\"?|(?:try again|retry) in )((?:[\\d.]+\\s*(?:ms|h|m|s))+)");
+            "(?:\"?retrydelay\"?\\s*[:=]\\s*\"?|(?:try again|retry) in )((?:[\\d.]+\\s*(?:ms|h|m|s)(?![a-z])){1,4}+)");
     private static final Pattern RETRY_SECONDS_IN_TEXT = Pattern.compile(
             "(?:\"retry_after(?:_seconds)?\"\\s*:\\s*|(?:try again|retry) (?:in|after) )([\\d.]+)(?: ?sec| ?s\\b|\\s*[,}])");
-    private static final Pattern DURATION_PART = Pattern.compile("([\\d.]+)\\s*(ms|h|m|s)");
+    private static final Pattern DURATION_PART = Pattern.compile("([\\d.]+)\\s*(ms|h|m|s)(?![a-z])");
 
     static ErrorDetails of(List<Throwable> chain) {
         Integer status = null;
@@ -67,7 +71,8 @@ record ErrorDetails(Integer status, String text, Duration retryAfter) {
         }
         String all = text.toString().toLowerCase(Locale.ROOT);
         if (status == null || status < 400) {
-            Integer found = statusInText(chain, all);
+            Integer found = Classifier.isProgrammingError(chain.get(0))
+                    ? firstNumber(STATUS_AT_THE_BEGINNING, all) : statusInText(chain, all);
             if (found != null) status = found;
         }
         if (retryAfter == null) retryAfter = retryAfterFromText(all);

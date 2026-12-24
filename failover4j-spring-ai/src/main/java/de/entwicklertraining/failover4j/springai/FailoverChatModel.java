@@ -92,7 +92,7 @@ public final class FailoverChatModel implements ChatModel {
             requireContent(response);
             check.accept(response);
             reportTokens(response, attempt);
-            return ChatResponse.builder().from(response).metadata(ROUTE, attempt.route()).build();
+            return named(response, attempt);
         });
     }
 
@@ -185,6 +185,10 @@ public final class FailoverChatModel implements ChatModel {
                 || !message.getMedia().isEmpty();
     }
 
+    private static ChatResponse named(ChatResponse response, Attempt attempt) {
+        return ChatResponse.builder().from(response).metadata(ROUTE, attempt.route()).build();
+    }
+
     private static void reportTokens(ChatResponse response, Attempt attempt) {
         if (response.getMetadata().getUsage() != null && response.getMetadata().getUsage().getCompletionTokens() != null) {
             attempt.outputTokens(response.getMetadata().getUsage().getCompletionTokens());
@@ -211,10 +215,15 @@ public final class FailoverChatModel implements ChatModel {
 
         void run(Flux<ChatResponse> stream, ContextView context) {
             stream.doOnNext(this::next).contextWrite(context).blockLast();
-            if (!begun) requireContent(held.isEmpty() ? null : held.get(held.size() - 1));
+            if (begun) return;
+            // The last chunk often contains nothing but the token count. The reason stands in the one before.
+            ChatResponse last = null;
+            for (ChatResponse chunk : held) if (chunk.getResult() != null) last = chunk;
+            requireContent(last);
         }
 
-        private void next(ChatResponse chunk) {
+        private void next(ChatResponse original) {
+            ChatResponse chunk = named(original, attempt);
             reportTokens(chunk, attempt);
             if (!begun && !isBeginning(chunk)) {
                 held.add(chunk);

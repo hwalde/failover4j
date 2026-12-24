@@ -455,4 +455,114 @@ class FailoverTest {
         assertThatThrownBy(() -> Failover.<String>builder().route("a", "x").route("a", "y"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    // ---- calls that are already on their way ----
+
+    /** Starts a call, lets something happen in the meantime, then lets it end with the given outcome. */
+    private void meanwhile(Failover<String> llm, Runnable event, Failover.Call<String, String> ending) throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch goOn = new CountDownLatch(1);
+        var slow = llm.callAsync(route -> {
+            if (route.equals("a") && started.getCount() > 0) {
+                started.countDown();
+                goOn.await();
+            }
+            return ending.apply(route);
+        });
+        started.await();
+        time.advance(Duration.ofSeconds(1));
+        event.run();
+        goOn.countDown();
+        slow.get();
+    }
+
+    @Test
+    void aBlockByHandIsNotSoftenedByALateFailure() throws Exception {
+        Failover<String> llm = routes(b -> b.retries(0), "a", "b");
+        meanwhile(llm, () -> llm.block("a", Duration.ofHours(1)), failing(Map.of("a", http(500, ""))));
+        assertThat(llm.status().get(0).block().until()).isEqualTo(time.now().plus(Duration.ofHours(1)));
+        assertThat(llm.status().get(0).block().strict()).isTrue();
+    }
+
+    @Test
+    void aBlockByHandIsNotLiftedByARetryThatWorks() throws Exception {
+        Failover<String> llm = routes("a", "b");
+        List<Exception> once = new CopyOnWriteArrayList<>(List.of(http(500, "")));
+        meanwhile(llm, () -> llm.block("a", Duration.ofHours(1)), route -> {
+            asked.add(route);
+            if (!once.isEmpty()) throw once.remove(0);
+            return route;
+        });
+        assertThat(asked).as("the retry sees the block").containsExactly("a", "b");
+        assertThat(llm.status().get(0).available()).isFalse();
+    }
+
+    @Test
+    void anInvalidKeyIsNotForgottenBecauseOfALate503() throws Exception {
+        Failover<String> llm = routes(b -> b.retries(0), "a", "b");
+        meanwhile(llm, () -> llm.call(failing(Map.of("a", http(401, "")))), failing(Map.of("a", http(503, ""))));
+        assertThat(llm.status().get(0).block().kind()).isEqualTo(FailureKind.ACCOUNT);
+    }
+
+    @Test
+    void yourOwnBugDoesNotProveThatTheProviderWorksAgain() throws Exception {
+        Failover<String> llm = routes(b -> b.retries(0), "a", "b");
+        llm.call(failing(Map.of("a", http(401, ""))));
+        alerts.poll(2, TimeUnit.SECONDS);
+        time.advance(Duration.ofMinutes(16));
+        assertThatThrownBy(() -> llm.call(failing(Map.of("a", new NullPointerException()))));
+        assertThat(events).doesNotContain(new FailoverEvent.Recovered("a"));
+        llm.call(failing(Map.of("a", http(401, ""))));
+        assertThat(alerts.poll(200, TimeUnit.MILLISECONDS)).as("still the same incident").isNull();
+    }
+
+    @Test
+    void oneAlertForAllInstancesThatShareABlockStore() throws Exception {
+        BlockStore shared = new InMemoryBlockStore();
+        for (int i = 0; i < 3; i++) {
+            routes(b -> b.blockStore(shared), "a", "b").call(failing(Map.of("a", http(401, ""))));
+            time.advance(Duration.ofMinutes(16));
+        }
+        assertThat(alerts.poll(2, TimeUnit.SECONDS)).isNotNull();
+        assertThat(alerts.poll(200, TimeUnit.MILLISECONDS)).isNull();
+    }
+
+    @Test
+    void aForbiddenModelDoesNotTakeTheWholeAccountAway() {
+        Failover<String> llm = routes(b -> b.route("m1", "m1", o -> o.account("aws")).route("m2", "m2", o -> o.account("aws")));
+        llm.call(failing(Map.of("m1", http(403, "You are not allowed to do that"))));
+        assertThat(asked).containsExactly("m1", "m2");
+    }
+
+    @Test
+    void theModelsLimitsAreNotTheRoutesFault() {
+        Failover<String> llm = routes("a", "b");
+        llm.call(failing(Map.of("a", http(404, "No endpoints found that support image input"))));
+        assertThat(asked).containsExactly("a", "b");
+        assertThat(llm.status()).allMatch(RouteStatus::available);
+        assertThat(alerts).isEmpty();
+    }
+
+    @Test
+    void looksEveryHourEvenIfTheProviderNamesTheEndOfTheMonth() {
+        Failover<String> llm = routes("a", "b");
+        llm.call(failing(Map.of("a", http(429, "", "Retry-After", "864000"))));
+        assertThat(llm.status().get(0).block().until()).isEqualTo(time.now().plus(Duration.ofHours(1)));
+    }
+
+    @Test
+    void patienceAlsoHelpsIfAnotherRouteFailedForGood() {
+        Failover<String> llm = routes(b -> b.patience(Duration.ofMinutes(5)), "a", "b");
+        List<Exception> once = new ArrayList<>(List.of(http(429, "", "Retry-After", "60")));
+        assertThat(llm.<String>call(route -> {
+            if (route.equals("b")) throw http(400, "prompt is too long");
+            if (!once.isEmpty()) throw once.remove(0);
+            return route;
+        })).isEqualTo("a");
+    }
+
+    @Test
+    void aListIsNotARoute() {
+        assertThatThrownBy(() -> Failover.of(List.of("a", "b"))).hasMessageContaining("one by one");
+    }
 }

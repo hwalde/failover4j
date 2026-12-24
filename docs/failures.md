@@ -18,14 +18,15 @@ Everything Failover4J does follows from one question: who caused the problem?
 | `ACCOUNT` | `401`, `402`, `403`, `429` and `400` with a text about credit, quota or keys | `NEXT_ROUTE` | until fixed, plus alert |
 | `MODEL_NOT_FOUND` | `404`, `410`, `400` with "not a valid model ID" and the like | `NEXT_ROUTE` | until fixed, plus alert |
 | `CONTEXT_TOO_LONG` | `413`, `400` with "prompt is too long", `context_length_exceeded` | `NEXT_ROUTE` | no |
+| `NOT_SUPPORTED` | "No endpoints found that support image input", "does not support tools" | `NEXT_ROUTE` | no |
 | `REFUSED` | content filter, refusal | `NEXT_ROUTE` | no |
-| `UNUSABLE` | empty answer, JSON exceptions, your `UnusableAnswerException` | `NEXT_ROUTE` | no, alert after three in a row |
+| `UNUSABLE` | empty answer, an answer that is not the JSON, number, date or enum you expected, your `UnusableAnswerException` | `NEXT_ROUTE` | no, alert after three in a row |
 | `BAD_REQUEST` | every other `4xx`, `NullPointerException` and friends in your lambda | `ABORT` | no |
 | `CANCELLED` | the thread was interrupted, the future was cancelled | `ABORT` | no |
 | `UNKNOWN` | nothing matched | `NEXT_ROUTE` | no |
 
 **Retry** means twice more by default, with exponential backoff and full jitter (up to 2 s, then up to 4 s, at least
-half a second). If the provider names a time, that time counts. If it is longer than 5 seconds and another route is
+half a second). If the provider names a time, that time counts, up to an hour: then one call has a look. If it is longer than 5 seconds and another route is
 free, nobody waits. If there is no other route, Failover4J waits up to 60 seconds for it.
 
 **A timeout is not repeated** on the same route. It has already cost you the full time once.
@@ -34,7 +35,8 @@ free, nobody waits. If there is no other route, Failover4J waits up to 60 second
 over, a single call finds out whether the route works again. The others do not have to wait for it.
 
 **Until fixed** means that a call checks every 15 minutes. Rejected calls cost nothing, and this way the route comes back
-by itself after you topped up your credit. You get one alert per incident, not one per call.
+by itself after you topped up your credit. You get one alert per incident, not one per call. A `403` that says
+nothing about keys or credit only affects its own route and not the others on the same account.
 
 ### A cooldown is a guess, not a verdict
 
@@ -50,9 +52,10 @@ in common: a status (`statusCode()`, `getStatusCode()`, `code()` ...), a body, h
 it looks for the status in the message. Then it decides in this order:
 
 1. your own rules
-2. known phrases in the text, because they are more precise than the status
-3. the status
-4. the type of the exception
+2. answers that cannot be read: JSON, number, date, enum
+3. known phrases in the text, because they are more precise than the status
+4. the status
+5. the type of the exception
 
 `Failure.of(exception)` shows you the result. Handy in a test, and to find out why something was not recognised:
 

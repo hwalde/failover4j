@@ -48,5 +48,5 @@ Only what you cannot find out. Usually:
 
 - Do not create the `Failover` per request. It would forget everything it has learned.
 - Do not use it for embeddings of *different* models. The vectors cannot be compared.
-- Do not catch the `CancellationException` that `attempt.commit()` throws.
+- Do not catch the `CancellationException` that `attempt.commit` throws.
 - A lambda that returns `null` or blank text counts as unusable. If "nothing" is a valid result, return an `Optional`.

@@ -71,6 +71,7 @@ class FailureTest {
             # OpenRouter
             400 | foo/bar is not a valid model ID                                                     | MODEL_NOT_FOUND
             404 | No endpoints found supporting your data region                                      | MODEL_NOT_FOUND
+            404 | No endpoints found that support tool use                                            | NOT_SUPPORTED
             403 | Key limit exceeded (monthly limit)                                                  | ACCOUNT
             403 | {"error":{"code":403,"metadata":{"error_type":"refusal"}}}                          | REFUSED
             429 | Rate limit exceeded: free-models-per-day                                            | RATE_LIMITED
@@ -80,6 +81,7 @@ class FailureTest {
             400 | {"error":{"innererror":{"code":"ResponsibleAIPolicyViolation"}}}                    | REFUSED
             429 | Too many tokens, please wait before trying again                                    | RATE_LIMITED
             400 | Input is too long for requested model                                               | CONTEXT_TOO_LONG
+            403 | You don't have access to the model with the specified model ID.                     | MODEL_NOT_FOUND
             424 | The model returned an error                                                         | UNAVAILABLE
             """)
     void understandsTheProviders(int status, String body, FailureKind expected) {
@@ -114,6 +116,30 @@ class FailureTest {
         assertThat(kind(new RuntimeException("something strange"))).isEqualTo(FailureKind.UNKNOWN);
     }
 
+    @Test
+    void aStatusInYourOwnMessagesIsNotTheOneOfTheProvider() {
+        assertThat(kind(new IllegalStateException("order service: status 404 for order 17"))).isEqualTo(FailureKind.BAD_REQUEST);
+        assertThat(kind(new IllegalStateException("HTTP 503"))).as("a home-made client").isEqualTo(FailureKind.UNAVAILABLE);
+    }
+
+    @Test
+    void anAnswerThatCannotBeReadIsUnusable() {
+        assertThat(kind(new NumberFormatException("For input string: \"about 5\""))).isEqualTo(FailureKind.UNUSABLE);
+        assertThat(kind(new java.time.format.DateTimeParseException("no date", "soon", 0))).isEqualTo(FailureKind.UNUSABLE);
+        assertThat(kind(org.assertj.core.api.Assertions.catchThrowable(() -> FailureKind.valueOf("MAYBE")))).isEqualTo(FailureKind.UNUSABLE);
+    }
+
+    @Test
+    void survivesStrangeTexts() {
+        assertThat(Failure.of(new RuntimeException("retry in " + "1s".repeat(9000))).kind()).isNotNull();
+    }
+
+    @Test
+    void doesNotRepeatKeys() {
+        assertThat(Failure.of(http(400, "GET /v1?key=AIzaSyFAKEFAKE&x=1, Authorization: Bearer sk-or-v1-123456789")).message())
+                .doesNotContain("FAKE", "123456789").contains("x=1");
+    }
+
     private static FailureKind kind(Throwable error) {
         return Failure.of(error).kind();
     }
@@ -146,6 +172,8 @@ class FailureTest {
             Rate limit reached. Please try again in 20ms.    | 20
             Please retry in 30.5s.                           | 30500
             Please retry after 7 seconds.                    | 7000
+            Please try again in 20 seconds.                  | 20000
+            Please try again in 20 milliseconds.             |
             Rate limit reached.                              |
             """)
     void readsHowLongToWaitFromTheText(String body, Long millis) {

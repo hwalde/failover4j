@@ -70,6 +70,7 @@ StreamingChatModel streaming = FailoverStreamingChatModel.of(openAiStreaming, an
 - Defaults and listeners of the model that is asked apply. A model name in the request is ignored.
 - `supportedCapabilities()` returns what *all* models can do. Otherwise JSON schema would vanish exactly when the first
   model fails.
+- The experimental variant of `StreamingChatModel` that returns a `Publisher` is not supported.
 - `chatAsync` works for every model, even if it has no asynchronous API itself.
 - LangChain4j drops the response headers, so a `Retry-After` header is lost. A time in the text of the error is found.
 

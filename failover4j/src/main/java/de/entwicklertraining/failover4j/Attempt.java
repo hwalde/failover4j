@@ -19,8 +19,8 @@ public interface Attempt {
     Optional<String> feedback();
 
     /**
-     * Time left for this attempt. Handy as the timeout of an HTTP request. If there is no limit
-     * ({@link Failover.Builder#runInCallerThread} without timeouts), this is a very long time.
+     * Time left for this attempt. Handy as the timeout of an HTTP request, and necessary with
+     * {@link Failover.Builder#runInCallerThread}.
      */
     Duration timeLeft();
 
@@ -33,6 +33,19 @@ public interface Attempt {
      *                                                    must not reach the user, because another route is answering
      */
     void commit();
+
+    /**
+     * Like {@link #commit()}, and passes on a piece of the answer: {@code attempt.commit(() -> page.print(token))}.
+     * If {@code output} fails, that is not the provider's fault. The usual reason is a user who has closed the browser.
+     * The call ends with that exception, and nobody is blocked.
+     */
+    void commit(Output output);
+
+    /** Passes a piece of the answer on to your user. */
+    @FunctionalInterface
+    interface Output {
+        void write() throws Exception;
+    }
 
     /** Reports how many tokens the model wrote. Needed for {@link Failover.Builder#minTokensPerSecond}. */
     void outputTokens(long tokens);

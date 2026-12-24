@@ -5,7 +5,7 @@
 <h3 align="center">Failover is a <code>for</code> loop.<br>Knowing <i>why</i> the call failed is the hard part.</h3>
 
 <p align="center">Failover4J does the hard part for your LLM calls. You keep the client you already have.<br>
-Java 21 · no dependencies · MIT</p>
+Java 21 · a core without dependencies · MIT</p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/failover-en-dark.svg">
@@ -19,7 +19,9 @@ String answer = models.call(model -> ask(model, "Which flights leave for Munich 
 ```
 
 `ask` is your code. It can use Spring AI, LangChain4j, OpenRouter4J, an official SDK or a plain `HttpClient`.
-Failover4J never sees your request. It only looks at what comes back.
+Called like this, Failover4J never sees your request. It only looks at what comes back.
+
+**[Watch it fail in seven ways, without a key →](#seven-ways-to-fail-without-a-key)**
 
 ## You have probably written this loop yourself
 
@@ -53,9 +55,12 @@ behind this library: **ask why first, then react.**
 | Your account | `401`, `402`, `403`, and `429` without credit | switches at once, **alerts you once** | until fixed, checks every 15 min |
 | Model retired | `404`, "not a valid model ID" | switches at once, **alerts you once** | until fixed, checks every 15 min |
 | Conversation too long | `400`, `413` | tries the next model, its window may be larger | no |
+| Model cannot do it | no tools, no images | tries the next model | no |
 | Model refuses | content filter | tries the next model | no |
 | Answer useless | `200`, empty, broken JSON, your own check | tells the next model what was wrong | no |
 | **Your request is wrong** | `400` | **stops** and throws your original exception | no |
+
+The alert is an `ERROR` in your log. `onAlert` turns it into a mail or whatever you read.
 
 The last row matters more than it looks. If you block a provider because of your own typo, it is gone for all your other
 users, too.
@@ -65,11 +70,14 @@ as `400`. Gemini reports a wrong key as `400`, and its ordinary per-minute limit
 please check your plan and billing details", which sounds like an empty wallet and is none.
 [All reasons and how they are recognised →](docs/failures.md)
 
-## See it in half a minute, without a key
+## Seven ways to fail, without a key
+
+You need JDK 21 and Maven. The demo only plays the providers: no network, no key, no costs. The first build downloads the
+dependencies.
 
 ```bash
 git clone https://github.com/hwalde/failover4j.git && cd failover4j
-mvn -q install -DskipTests
+mvn -q -pl failover4j-examples -am install -DskipTests
 mvn -q -pl failover4j-examples exec:java
 ```
 
@@ -83,7 +91,7 @@ mvn -q -pl failover4j-examples exec:java
 
 ## Use it with what you have
 
-> Failover4J is not on Maven Central yet. Until the first release, `mvn install` from above puts version `0.1.0` into
+> Failover4J is not on Maven Central yet. Until the first release, `mvn install -DskipTests` in a checkout puts version `0.1.0` into
 > your local repository.
 
 ```xml
@@ -147,10 +155,11 @@ List<String> ideas = models.call((model, attempt) -> {
 ```
 
 **Stream.** Until the first token anybody may take over. After that nobody can, because your user has already read half
-a sentence. `commit()` marks that moment, and late tokens of a model that was given up never get through.
+a sentence. `commit` marks that moment. Late tokens of a model that was given up never get through, and if your user closes
+the browser, the provider does not get the blame.
 
 ```java
-models.call((model, attempt) -> stream(model, prompt, token -> { attempt.commit(); print(token); }));
+models.call((model, attempt) -> stream(model, prompt, token -> attempt.commit(() -> print(token))));
 ```
 
 **Know what is going on.** `llm.status()` for your health page, `onEvent` for your metrics, and an exception that tells
@@ -166,7 +175,7 @@ AllRoutesFailedException: No route answered within 3.3 s:
 [All settings with their defaults →](docs/configuration.md) · [Recipes: batch jobs, metrics, shared state in a cluster,
 testing your failover →](docs/recipes.md)
 
-## Why you can trust it with production
+## Where it comes from, and how to check it
 
 This is my third attempt. The first one has been running in an application of mine with 25 different places that ask an
 LLM, and it still does. It taught me most of the table above. The second one wanted to be complete: a database,
@@ -174,7 +183,7 @@ cluster-wide rate limits, tokenizers, a schema for thinking budgets. I never fin
 
 So this one does a single job, and you can check how well:
 
-- **More than 180 tests** run on every push, without calling a single provider. Where time matters, the clock is faked.
+- **More than 200 tests** run on every push, without calling a single provider. Where time matters, the clock is faked.
 - **Real SDKs, really failing.** openai-java, anthropic-java, google-genai, Bedrock and OpenRouter4J run against a
   server that misbehaves on command: ten kinds of failure each, and every one has to be recognised. Spring AI and
   LangChain4j get the same treatment, including streams that break off in the middle.
@@ -192,7 +201,7 @@ would have to write the table above yourself, for every provider. If you want a 
 *inside* the lambda, that fits nicely.
 
 **LangChain4j has a failover router of its own, doesn't it?** Yes, in beta, in the community repository. As of December
-2026 it puts a model on cooldown after any error, including your own bad request, and it cannot tell why something
+2026 ([documentation](https://github.com/langchain4j/langchain4j/blob/main/docs/docs/integrations/model-router/model-router.md)) it puts a model on cooldown after any error, including your own bad request, and it cannot tell why something
 failed. If you use nothing but LangChain4j and that is enough for you, take it.
 
 **OpenRouter switches providers for me already.** It does, and you should use that. Who replaces OpenRouter, though,

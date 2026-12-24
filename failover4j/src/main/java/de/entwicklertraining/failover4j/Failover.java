@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
@@ -112,25 +113,29 @@ public final class Failover<R> {
         return new Run<R, T>(settings, health, routes, call).execute();
     }
 
-    /** Runs the call on a virtual thread. Cancelling the future cancels the request to the provider as well. */
+    /** Runs the call on a virtual thread. {@code cancel} and {@code orTimeout} also stop the request to the provider. */
     public <T> CompletableFuture<T> callAsync(Call<? super R, ? extends T> call) {
         Objects.requireNonNull(call, "call");
         return callAsync((route, attempt) -> call.apply(route));
     }
 
-    /** Runs the call on a virtual thread. Cancelling the future cancels the request to the provider as well. */
+    /** Runs the call on a virtual thread. {@code cancel} and {@code orTimeout} also stop the request to the provider. */
     public <T> CompletableFuture<T> callAsync(AttemptCall<? super R, ? extends T> call) {
         Objects.requireNonNull(call, "call");
         CompletableFuture<T> future = new CompletableFuture<>();
+        AtomicBoolean finished = new AtomicBoolean();
         Thread thread = Thread.ofVirtual().name("failover4j").unstarted(settings.context().apply(() -> {
             try {
-                future.complete(this.<T>call(call));
+                T value = this.<T>call(call);
+                finished.set(true);
+                future.complete(value);
             } catch (Throwable error) {
+                finished.set(true);
                 future.completeExceptionally(error);
             }
         }));
         future.whenComplete((value, error) -> {
-            if (future.isCancelled()) thread.interrupt();
+            if (!finished.get()) thread.interrupt();   // cancel(), orTimeout() or completed by somebody else
         });
         thread.start();
         return future;
@@ -234,6 +239,9 @@ public final class Failover<R> {
         public Builder<R> route(String name, R target, Consumer<RouteOptions> options) {
             Objects.requireNonNull(name, "name");
             Objects.requireNonNull(target, "route");
+            if (target instanceof java.util.Collection) {
+                throw new IllegalArgumentException("A list is not a route. Add its elements one by one");
+            }
             if (isTaken(name)) throw new IllegalArgumentException("There is already a route named \"" + name + "\"");
             Route.Options chosen = new Route.Options();
             options.accept(chosen);

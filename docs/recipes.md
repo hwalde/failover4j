@@ -72,16 +72,21 @@ A `RequestNotPermitted` from Resilience4j is something you want to have classifi
 llm.call((model, attempt) -> {
     StringBuilder text = new StringBuilder();
     client.stream(model, prompt, token -> {
-        attempt.commit();              // from now on this model has to finish it
-        page.append(token);
+        attempt.commit(() -> page.append(token));   // from now on this model has to finish it
         text.append(token);
     });
     return text.toString();            // return when the stream has ended, not before
 });
 ```
 
-`commit()` throws a `CancellationException` if the attempt has been given up in the meantime. Let it pass, it stops the
+If `page.append` fails because the user has closed the browser, the call ends with that exception and the provider is not
+blocked for it. `attempt.commit()` without an argument does the same without that protection.
+
+`commit` throws a `CancellationException` if the attempt has been given up in the meantime. Let it pass, it stops the
 late stream before its tokens get mixed up with the new answer.
+
+After the first token the time limits no longer apply. Against a stream that falls silent in the middle of a sentence, set a
+read timeout in your client.
 
 ## Leave out slow providers
 

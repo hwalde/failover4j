@@ -23,6 +23,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * A LangChain4j {@link StreamingChatModel} that asks the next model when one fails before the first token. After that
@@ -31,6 +32,8 @@ import java.util.concurrent.ExecutionException;
  * <pre>{@code
  * StreamingChatModel model = FailoverStreamingChatModel.of(openAi, anthropic);
  * }</pre>
+ *
+ * <p>LangChain4j's experimental variant that returns a {@code Publisher} is not supported.
  */
 public final class FailoverStreamingChatModel implements StreamingChatModel {
 
@@ -58,13 +61,22 @@ public final class FailoverStreamingChatModel implements StreamingChatModel {
     @Override
     public void chat(ChatRequest request, ChatRequestOptions options, StreamingChatResponseHandler handler) {
         Objects.requireNonNull(handler, "handler");
+        AtomicBoolean cancelled = new AtomicBoolean();
         models.callAsync((model, attempt) -> {
-            Relay relay = new Relay(handler, attempt);
+            Relay relay = new Relay(handler, attempt, cancelled);
             model.chat(Routes.withModelOf(model.defaultRequestParameters(), request), options, relay);
             return relay.await();
         }).whenComplete((response, error) -> {
-            if (error == null) handler.onCompleteResponse(response);
-            else handler.onError(error instanceof CompletionException && error.getCause() != null ? error.getCause() : error);
+            if (cancelled.get()) return;   // by the handler itself. LangChain4j does not call it any more then
+            if (error != null) {
+                handler.onError(error instanceof CompletionException && error.getCause() != null ? error.getCause() : error);
+                return;
+            }
+            try {
+                handler.onCompleteResponse(response);
+            } catch (Exception e) {        // the same as without failover
+                handler.onError(e);
+            }
         });
     }
 
@@ -89,20 +101,22 @@ public final class FailoverStreamingChatModel implements StreamingChatModel {
 
         private final StreamingChatResponseHandler target;
         private final Attempt attempt;
+        private final AtomicBoolean cancelled;
         private final CompletableFuture<ChatResponse> end = new CompletableFuture<>();
         private volatile StreamingHandle handle;
         private volatile boolean begun;
 
-        Relay(StreamingChatResponseHandler target, Attempt attempt) {
+        Relay(StreamingChatResponseHandler target, Attempt attempt, AtomicBoolean cancelled) {
             this.target = target;
             this.attempt = attempt;
+            this.cancelled = cancelled;
         }
 
         ChatResponse await() throws Exception {
             try {
                 return end.get();
             } catch (InterruptedException e) {
-                if (handle != null) handle.cancel();
+                stopPaying();
                 throw e;
             } catch (ExecutionException e) {
                 if (e.getCause() instanceof Error error) throw error;
@@ -110,59 +124,77 @@ public final class FailoverStreamingChatModel implements StreamingChatModel {
             }
         }
 
-        private void begin(StreamingHandle handle) {
-            this.handle = handle;
+        /** Passes a piece on. If the user's handler fails, that is not the provider's fault. */
+        private void pass(StreamingHandle handle, Attempt.Output output) {
+            if (handle != null) this.handle = handle;
             try {
-                attempt.commit();
                 begun = true;
-            } catch (CancellationException e) {   // too late, another model is answering. Stop paying for this one.
-                if (handle != null) handle.cancel();
+                attempt.commit(output);
+            } catch (CancellationException e) {   // too late, another model is answering
+                stopPaying();
                 throw e;
             }
+        }
+
+        private void stopPaying() {
+            if (handle != null) handle.cancel();
+        }
+
+        /** LangChain4j falls silent when the handler cancels, so somebody has to end the call. */
+        private StreamingHandle watched(StreamingHandle original) {
+            return new StreamingHandle() {
+                @Override
+                public void cancel() {
+                    cancelled.set(true);
+                    original.cancel();
+                    end.completeExceptionally(new CancellationException("The handler cancelled the stream"));
+                }
+
+                @Override
+                public boolean isCancelled() {
+                    return original.isCancelled();
+                }
+            };
         }
 
         @Override
         public void onPartialResponse(String text) {
             if (!begun && text.isEmpty()) return;
-            begin(handle);
-            target.onPartialResponse(text);
+            pass(null, () -> target.onPartialResponse(text));
         }
 
         @Override
         public void onPartialResponse(PartialResponse partial, PartialResponseContext context) {
             if (!begun && partial.text().isEmpty()) return;
-            begin(context.streamingHandle());
-            target.onPartialResponse(partial, context);
+            pass(context.streamingHandle(), () -> target.onPartialResponse(partial,
+                    new PartialResponseContext(watched(context.streamingHandle()))));
         }
 
         @Override
         public void onPartialThinking(PartialThinking thinking) {
-            begin(handle);
-            target.onPartialThinking(thinking);
+            pass(null, () -> target.onPartialThinking(thinking));
         }
 
         @Override
         public void onPartialThinking(PartialThinking thinking, PartialThinkingContext context) {
-            begin(context.streamingHandle());
-            target.onPartialThinking(thinking, context);
+            pass(context.streamingHandle(), () -> target.onPartialThinking(thinking,
+                    new PartialThinkingContext(watched(context.streamingHandle()))));
         }
 
         @Override
         public void onPartialToolCall(PartialToolCall call) {
-            begin(handle);
-            target.onPartialToolCall(call);
+            pass(null, () -> target.onPartialToolCall(call));
         }
 
         @Override
         public void onPartialToolCall(PartialToolCall call, PartialToolCallContext context) {
-            begin(context.streamingHandle());
-            target.onPartialToolCall(call, context);
+            pass(context.streamingHandle(), () -> target.onPartialToolCall(call,
+                    new PartialToolCallContext(watched(context.streamingHandle()))));
         }
 
         @Override
         public void onCompleteToolCall(CompleteToolCall call) {
-            begin(handle);
-            target.onCompleteToolCall(call);
+            pass(null, () -> target.onCompleteToolCall(call));
         }
 
         @Override
