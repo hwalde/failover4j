@@ -79,6 +79,17 @@ record ErrorDetails(Integer status, String text, Duration retryAfter) {
         return new ErrorDetails(status, all, retryAfter);
     }
 
+    /** Only what an exception says about itself, not what is written in a message. */
+    static Integer statusByMethod(List<Throwable> chain) {
+        for (Throwable error : chain) {
+            for (Object source : sources(error)) {
+                Integer status = status(source);
+                if (status != null) return status;
+            }
+        }
+        return null;
+    }
+
     private static List<Object> sources(Throwable error) {
         List<Object> sources = new java.util.ArrayList<>(List.of(error));
         for (int i = 0; i < sources.size() && sources.size() < 5; i++) {

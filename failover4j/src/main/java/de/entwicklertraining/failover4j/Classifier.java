@@ -74,18 +74,31 @@ final class Classifier {
         FailureKind own = ourOwn(chain);
         if (own != null) return new Failure(own, null, message(error, chain), null, error);
 
-        // What a parser complains about is the model's text, so do not look for a status in there.
-        List<Throwable> others = chain.stream().filter(e -> !isUnreadableAnswer(e)).toList();
-        if (others.isEmpty()) return new Failure(FailureKind.UNUSABLE, null, message(error, chain), null, error);
-        ErrorDetails details = ErrorDetails.of(others);
-        boolean httpError = details.status() != null && details.status() >= 400;
-        if (others.size() < chain.size() && !httpError && others.stream().noneMatch(Classifier::isBrokenConnection)) {
-            return new Failure(FailureKind.UNUSABLE, null, message(error, chain), null, error);
-        }
-        FailureKind kind = httpError
+        int parser = 0;
+        while (parser < chain.size() && !isUnreadableAnswer(chain.get(parser))) parser++;
+        if (parser < chain.size()) return unreadable(error, chain, chain.subList(parser + 1, chain.size()));
+
+        ErrorDetails details = ErrorDetails.of(chain);
+        FailureKind kind = details.status() != null && details.status() >= 400
                 ? byStatus(details.status(), details.text())
-                : withoutStatus(others, details.text());
+                : withoutStatus(chain, details.text());
         return new Failure(kind, details.status(), message(error, chain), details.retryAfter(), error);
+    }
+
+    /**
+     * A parser gave up. Usually the model wrote nonsense, but it may have been an error page or a lost connection. The
+     * messages do not count here, because parsers like to quote what they have read, and wrappers quote the parser.
+     */
+    private static Failure unreadable(Throwable error, List<Throwable> chain, List<Throwable> causes) {
+        Integer status = ErrorDetails.statusByMethod(chain);
+        if (status != null && status >= 400) {
+            ErrorDetails details = ErrorDetails.of(chain.stream().filter(e -> !isUnreadableAnswer(e)).toList());
+            return new Failure(byStatus(status, details.text()), status, message(error, chain), details.retryAfter(), error);
+        }
+        List<Throwable> connection = causes.stream().filter(Classifier::isBrokenConnection).toList();
+        FailureKind kind = connection.isEmpty() ? FailureKind.UNUSABLE
+                : withoutStatus(connection, ErrorDetails.of(connection).text());
+        return new Failure(kind, null, message(error, chain), null, error);
     }
 
     private static FailureKind ourOwn(List<Throwable> chain) {
@@ -191,7 +204,8 @@ final class Classifier {
 
     /** The parser failed because the connection did. An EOF only means that the JSON was cut off. */
     private static boolean isBrokenConnection(Throwable error) {
-        return error instanceof IOException && !(error instanceof EOFException) || error instanceof TimeoutException;
+        return !isUnreadableAnswer(error)
+                && (error instanceof IOException && !(error instanceof EOFException) || error instanceof TimeoutException);
     }
 
     /** Asking another provider does not repair a NullPointerException. */

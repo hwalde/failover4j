@@ -149,6 +149,7 @@ Blocks are kept in memory, so each instance learns on its own. Usually that is g
 does it with a table and is tested, copy it. A broken store never takes your calls down, it is treated as empty.
 Failover4J reads and then writes, without a lock. If a call fails in the very moment in which you block a route by hand, the
 call may win, so look at `status()` afterwards.
+An instance that has sent an alert reports the next incident once it has had an answer from that route in between.
 
 ## Test your failover before you need it
 
