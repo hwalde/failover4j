@@ -1,6 +1,7 @@
 # Releasing
 
-1. Set the version: `mvn versions:set -DnewVersion=0.2.0 -DgenerateBackupPoms=false`. Update it in the three READMEs.
+1. Set the version: `mvn versions:set -DnewVersion=0.2.0 -DgenerateBackupPoms=false`. Update it in the three READMEs and
+   in `failover4j-example-spring-boot/pom.xml`, which has a parent of its own.
 2. Move "Unreleased" in the [changelog](CHANGELOG.md) under the new version.
 3. `mvn -T 4 verify`, once also with `FAILOVER4J_LIVE=true`.
 4. Commit, tag `v0.2.0`, push both.

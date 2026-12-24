@@ -15,6 +15,8 @@
   <description>Examples to read, run and copy.</description>
 
   <properties>
+    <!-- mvn -q -pl failover4j-examples exec:java -Dexample=situations.WhenYourApiKeyExpired -->
+    <example>Demo</example>
     <!-- Not a library, stays here. -->
     <maven.deploy.skip>true</maven.deploy.skip>
     <maven.javadoc.skip>true</maven.javadoc.skip>
@@ -63,6 +65,21 @@
       <version>${langchain4j.version}</version>
     </dependency>
     <dependency>
+      <groupId>com.openai</groupId>
+      <artifactId>openai-java</artifactId>
+      <version>5.12.1</version>
+    </dependency>
+    <dependency>
+      <groupId>com.anthropic</groupId>
+      <artifactId>anthropic-java</artifactId>
+      <version>3.27.0</version>
+    </dependency>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-annotations</artifactId>
+      <version>2.21</version>
+    </dependency>
+    <dependency>
       <groupId>com.h2database</groupId>
       <artifactId>h2</artifactId>
       <version>2.3.232</version>
@@ -82,7 +99,13 @@
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>exec-maven-plugin</artifactId>
         <configuration>
-          <mainClass>de.entwicklertraining.failover4j.examples.Demo</mainClass>
+          <mainClass>de.entwicklertraining.failover4j.examples.${example}</mainClass>
+          <systemProperties>
+            <systemProperty>
+              <key>java.util.logging.SimpleFormatter.format</key>
+              <value>  [log] %5$s%n</value>
+            </systemProperty>
+          </systemProperties>
         </configuration>
       </plugin>
     </plugins>

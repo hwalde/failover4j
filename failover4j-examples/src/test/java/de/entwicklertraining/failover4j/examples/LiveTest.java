@@ -120,6 +120,49 @@ class LiveTest {
         return OpenAiStreamingChatModel.builder().baseUrl("https://openrouter.ai/api/v1").apiKey(KEY).modelName(model).build();
     }
 
+    /** The first model fails for real, the second one is another provider with another SDK. */
+    @Test
+    void officialSdks() {
+        Result<String> result = Failover.<OfficialSdksExample.Llm>builder()
+                .route("gone", OfficialSdksExample.gpt(GONE))
+                .route("claude", OfficialSdksExample.claude("anthropic/claude-haiku-5.5")).build()
+                .callForResult(model -> model.ask(QUESTION));
+        assertThat(result.route()).isEqualTo("claude");
+        assertThat(result.value()).contains("Paris");
+        assertThat(result.failures().get(0).failure().kind()).isEqualTo(FailureKind.MODEL_NOT_FOUND);
+    }
+
+    @Test
+    void toolsRunOnceWithSpringAi() {
+        SpringAiToolsExample.Shop shop = new SpringAiToolsExample.Shop();
+        assertThat(SpringAiToolsExample.order(de.entwicklertraining.failover4j.springai.FailoverChatModel.of(
+                SpringAiExample.model(GONE), SpringAiExample.model(GOOD)), shop)).contains("4711");
+        assertThat(shop.orders).isEqualTo(1);
+    }
+
+    @Test
+    void toolsRunOnceWithLangChain4j() {
+        LangChain4jAgentExample.Calendar calendar = new LangChain4jAgentExample.Calendar();
+        var assistant = LangChain4jAgentExample.assistant(calendar, LangChain4jExample.model(GONE), LangChain4jExample.model(GOOD));
+        assistant.chat("I am Emma. Add 'dentist' on 1 March 2027 at 3 pm.");
+        assertThat(assistant.chat("What is my name?")).contains("Emma");
+        assertThat(calendar.entries).isEqualTo(1);
+    }
+
+    @Test
+    void aModelThatCannotSeePassesThePictureOn() throws Exception {
+        Result<String> result = ImageExample.read(Failover.of(GOOD, "openai/gpt-6-luna"), ImageExample.picture("4711"));
+        assertThat(result.value()).contains("4711");
+        assertThat(result.failures().get(0).failure().kind()).isEqualTo(FailureKind.NOT_SUPPORTED);
+    }
+
+    @Test
+    void streamsWithoutAnSdk() {
+        StringBuilder page = new StringBuilder();
+        String answer = StreamingExample.answer(endpoints(new Endpoint(URL, KEY, GONE)), QUESTION, page::append);
+        assertThat(answer).contains("Paris").isEqualTo(page.toString());
+    }
+
     @Test
     void structuredAnswers() {
         IdeasExample.main(new String[0]);

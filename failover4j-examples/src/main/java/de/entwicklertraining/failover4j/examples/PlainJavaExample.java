@@ -10,10 +10,21 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse.BodyHandlers;
 
-/** No SDK at all: two providers with an OpenAI-compatible API, and Java's own HTTP client. */
+/*
+ * THE SITUATION
+ * You use no SDK, only the HTTP client that comes with Java. Or your provider is new and has no SDK yet. You want to ask
+ * DeepSeek, and OpenRouter if DeepSeek does not answer.
+ *
+ * WHAT YOU WILL SEE
+ * One sentence about the sky, and the status of both routes. Without a DEEPSEEK_API_KEY you also see what happens with a
+ * wrong key: an alert, and the answer comes from OpenRouter.
+ *
+ * TRY IT (needs OPENROUTER_API_KEY, costs a fraction of a cent)
+ *   mvn -q -pl failover4j-examples exec:java -Dexample=PlainJavaExample
+ */
 public class PlainJavaExample {
 
-    /** A route can be whatever you need to make the call. */
+    /** The route. It can be whatever you need to make the call, here the address, the key and the model. */
     record Endpoint(String url, String key, String model) {
     }
 
@@ -28,6 +39,7 @@ public class PlainJavaExample {
                 .onAlert(alert -> System.err.println(alert.message()))
                 .build();
 
+        // Your code asks one endpoint, the way it always did. Failover4J decides which one, and asks another if it fails.
         System.out.println(llm.<String>call(endpoint -> ask(endpoint, "Why is the sky blue? One sentence.")));
         llm.status().forEach(System.out::println);
     }
@@ -41,6 +53,8 @@ public class PlainJavaExample {
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
                 .build();
+        // Java's HTTP client does not throw if the status is 429 or 500. check() does, and it keeps the text and the
+        // headers, because the reason for the failure is in there. This is the only line you have to remember.
         String response = HttpFailureException.check(HTTP.send(request, BodyHandlers.ofString())).body();
         return new JSONObject(response).getJSONArray("choices").getJSONObject(0).getJSONObject("message")
                 .optString("content");

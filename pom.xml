@@ -18,6 +18,7 @@
     <module>failover4j-langchain4j</module>
     <module>failover4j-sdk-tests</module>
     <module>failover4j-examples</module>
+    <module>failover4j-example-spring-boot</module>
   </modules>
 
   <licenses>
@@ -135,6 +136,7 @@
             <excludeArtifacts>
               <excludeArtifact>failover4j-sdk-tests</excludeArtifact>
               <excludeArtifact>failover4j-examples</excludeArtifact>
+              <excludeArtifact>failover4j-example-spring-boot</excludeArtifact>
             </excludeArtifacts>
           </configuration>
         </plugin>

@@ -1,0 +1,16 @@
+spring.ai:
+  openai:
+    # Both providers go through OpenRouter here, so that one key is enough to try it.
+    # For a real failover delete the two base-url lines and use a key of OpenAI and one of Anthropic.
+    base-url: https://openrouter.ai/api/v1
+    api-key: ${OPENROUTER_API_KEY}
+    chat:
+      model: openai/gpt-6-luna
+      # Important: Failover4J repeats. If Spring AI does it as well, it multiplies, and your users wait.
+      max-retries: 0
+  anthropic:
+    base-url: https://openrouter.ai/api
+    api-key: ${OPENROUTER_API_KEY}
+    max-retries: 0
+    chat:
+      model: anthropic/claude-haiku-5.5

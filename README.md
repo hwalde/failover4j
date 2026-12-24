@@ -89,6 +89,23 @@ mvn -q -pl failover4j-examples exec:java
   ✓  claude    answered
 ```
 
+## What do you do if …?
+
+Fourteen situations, each in one file that you can read, run without a key, and copy. For example:
+
+- [… the provider is down?](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheProviderIsDown.java) Try again, switch, and come back when it is over.
+- [… your API key has expired?](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenYourApiKeyExpired.java) Your users notice nothing. So who tells you?
+- [… you do not like the answer?](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenYouDoNotLikeTheAnswer.java) Reject it, and tell the next model why.
+- [… your credit is used up?](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheCreditIsGone.java) It looks like "too many requests", and waiting does not help.
+- [… the stream breaks in the middle of a sentence?](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheStreamBreaks.java) Your user has already read half of it.
+- [… nobody answers?](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenNobodyAnswers.java) Whatever you do, do not `return false`.
+
+```bash
+mvn -q -pl failover4j-examples exec:java -Dexample=situations.WhenYourApiKeyExpired
+```
+
+[All examples, also for Spring Boot, tools, pictures and jobs at night →](failover4j-examples/README.md)
+
 ## Use it with what you have
 
 > Failover4J is not on Maven Central yet. Until the first release, `mvn install -DskipTests` in a checkout puts version `0.1.0` into

@@ -10,7 +10,17 @@ import java.util.List;
 
 import static de.entwicklertraining.failover4j.UnusableAnswerException.throwIf;
 
-/** Repair what you can, reject what you cannot use, and tell the next model what was wrong. */
+/*
+ * THE SITUATION
+ * You want exactly three ideas, as JSON. Models like to wrap JSON in a code block, to write two ideas or four, or to
+ * stop in the middle.
+ *
+ * WHAT YOU WILL SEE
+ * Three names for a flower shop, and which model they are from. If a model did not do as it was told, also why.
+ *
+ * TRY IT (needs OPENROUTER_API_KEY, costs a fraction of a cent)
+ *   mvn -q -pl failover4j-examples exec:java -Dexample=IdeasExample
+ */
 public class IdeasExample {
 
     public static void main(String[] args) {
@@ -18,6 +28,7 @@ public class IdeasExample {
         Failover<String> models = Failover.of("deepseek/deepseek-v4-flash-0731", "openai/gpt-6-luna");
 
         Result<List<String>> result = models.callForResult((model, attempt) -> {
+            // feedback() is empty at first. If an answer has been rejected, it says why.
             String prompt = "Name exactly 3 names for a flower shop. Answer with JSON: {\"ideas\": [\"...\"]}"
                     + attempt.feedback().map(reason -> "\nThe last answer was rejected: " + reason).orElse("");
             return parse(client.chat().completion().model(model).addMessage("user", prompt).execute().assistantMessage());
@@ -27,6 +38,7 @@ public class IdeasExample {
         result.failures().forEach(System.out::println);
     }
 
+    /** Repair what you can, reject what you cannot use. Whatever is thrown in here counts as "answer unusable". */
     static List<String> parse(String answer) {
         String json = answer.replaceAll("(?s)^.*?(\\{.*}).*$", "$1");      // cut off ```json, no new call needed
         JSONArray ideas = new JSONObject(json).optJSONArray("ideas");      // broken JSON counts as unusable, too
