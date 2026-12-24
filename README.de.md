@@ -109,6 +109,28 @@ mvn -q -pl failover4j-examples exec:java
 ChatClient chat = ChatClient.create(FailoverChatModel.of(openAi, anthropic));
 ```
 
+In Spring Boot, mit den Startern beider Anbieter:
+
+```java
+@Bean
+@Primary
+ChatModel chatModel(OpenAiChatModel openAi, AnthropicChatModel anthropic) {
+    return FailoverChatModel.of(Failover.<ChatModel>builder()
+            .route("gpt", openAi)
+            .route("claude", anthropic)
+            .attemptTimeout(Duration.ofSeconds(15))    // voreingestellt sind 2 Minuten
+            .totalTimeout(Duration.ofSeconds(30))
+            .build());
+}
+```
+
+```yaml
+spring.ai.openai.chat.max-retries: 0                   # das macht schon Failover4J
+spring.ai.anthropic.max-retries: 0
+```
+
+Jeder `ChatClient.Builder`, den du dir geben lässt, hat jetzt einen Ersatz in der Hinterhand.
+
 **LangChain4j.** Das Failover *ist* ein `ChatModel`, und ein `StreamingChatModel` gibt es auch.
 
 ```java
@@ -131,8 +153,8 @@ String json = llm.call(endpoint -> HttpFailureException.check(http.send(request(
 
 **openai-java, anthropic-java, google-genai, AWS Bedrock.** Einfach im Lambda aufrufen.
 
-> **Schalte die Wiederholungen deines Clients ab**, meistens mit `maxRetries(0)`. Sonst werden aus 3 Versuchen dort und 3
-> Versuchen hier 9.
+> **Schalte die Wiederholungen deines Clients ab**, meistens mit `maxRetries(0)`. Sonst multiplizieren sie sich:
+> 4 Versuche dort mal 3 hier sind 12, und dein Nutzer wartet auf alle.
 
 [Alle Anbindungen, und wo dieser Schalter sitzt (englisch) →](docs/integrations.md)
 

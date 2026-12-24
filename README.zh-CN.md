@@ -99,6 +99,28 @@ mvn -q -pl failover4j-examples exec:java
 ChatClient chat = ChatClient.create(FailoverChatModel.of(openAi, anthropic));
 ```
 
+在 Spring Boot 里，加上两家服务商各自的 starter：
+
+```java
+@Bean
+@Primary
+ChatModel chatModel(OpenAiChatModel openAi, AnthropicChatModel anthropic) {
+    return FailoverChatModel.of(Failover.<ChatModel>builder()
+            .route("gpt", openAi)
+            .route("claude", anthropic)
+            .attemptTimeout(Duration.ofSeconds(15))    // 默认是 2 分钟
+            .totalTimeout(Duration.ofSeconds(30))
+            .build());
+}
+```
+
+```yaml
+spring.ai.openai.chat.max-retries: 0                   # 重试由 Failover4J 负责
+spring.ai.anthropic.max-retries: 0
+```
+
+从现在起，你注入的每个 `ChatClient.Builder` 都有了后备。
+
 **LangChain4j。** 故障转移*本身就是*一个 `ChatModel`，另外也有 `StreamingChatModel`。
 
 ```java
@@ -120,7 +142,7 @@ String json = llm.call(endpoint -> HttpFailureException.check(http.send(request(
 
 **openai-java、anthropic-java、google-genai、AWS Bedrock。** 直接在 lambda 里调用即可。
 
-> **请关掉你的客户端自带的重试**，多数情况下是 `maxRetries(0)`。否则那边 3 次乘以这边 3 次，就是 9 次。
+> **请关掉你的客户端自带的重试**，多数情况下是 `maxRetries(0)`。否则次数会相乘：那边 4 次乘以这边 3 次就是 12 次，而你的用户得全部等完。
 
 [全部集成方式，以及这个开关在哪里 →](docs/integrations.md)（英文）
 

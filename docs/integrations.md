@@ -2,13 +2,13 @@
 
 ## One place that repeats
 
-Most SDKs repeat failed calls on their own, and repetitions multiply: 3 attempts in the SDK times 3 in Failover4J make 9
-calls, and the switch to the next provider comes minutes late. **Switch the retries of your client off.**
+Most SDKs repeat failed calls on their own, and repetitions multiply: 4 attempts in Spring AI times 3 in Failover4J make
+12 calls, and with a provider that hangs the switch comes minutes late. **Switch the retries of your client off.**
 
 | Client | By default | Switch it off |
 |---|---|---|
-| Spring AI 2.1, OpenAI | 3 retries | `OpenAiChatOptions.builder().maxRetries(0)` |
-| Spring AI 2.1, Anthropic | 2 retries | `AnthropicChatOptions.builder().maxRetries(0)` |
+| Spring AI 2.1, OpenAI | 3 retries | `spring.ai.openai.chat.max-retries: 0` or `OpenAiChatOptions.builder().maxRetries(0)` |
+| Spring AI 2.1, Anthropic | 2 retries | `spring.ai.anthropic.max-retries: 0` or `AnthropicChatOptions.builder().maxRetries(0)` |
 | LangChain4j 1.25 | 2 retries | `.maxRetries(0)` on the model |
 | openai-java, anthropic-java | 2 retries | `.maxRetries(0)` on the client |
 | google-genai | 5 attempts | `HttpRetryOptions.builder().attempts(1)` |
@@ -31,7 +31,7 @@ ChatModel chatModel(OpenAiChatModel openAi, AnthropicChatModel anthropic) {
 }
 ```
 
-Every `ChatClient.Builder` in your application uses it from now on. For settings of your own, pass a `Failover`:
+You need the starters of both providers. Every `ChatClient.Builder` in your application uses the failover from now on. For settings of your own, pass a `Failover`:
 
 ```java
 FailoverChatModel.of(Failover.<ChatModel>builder()
@@ -49,6 +49,8 @@ FailoverChatModel.of(Failover.<ChatModel>builder()
 - **`withCheck`** rejects an answer and appends the reason to the request for the next model. Not for streams, your user
   has read them by then.
 - **Streaming** switches until the first content or tool call arrives. An error after that reaches your subscriber.
+- **Without Spring Boot** Maven may pick a `jackson-annotations` that is too old for Spring AI
+  (`NoClassDefFoundError: …JsonSerializeAs`). Import the BOM of Jackson or Spring Boot.
 - **Traces** continue, because Micrometer's context is carried over.
 - **Structured output.** With `.entity(Ideas.class)` the JSON is parsed *behind* the model, so a `ChatModel` cannot notice
   that it is broken. Use the clients themselves as routes then, and broken JSON counts as an unusable answer:
