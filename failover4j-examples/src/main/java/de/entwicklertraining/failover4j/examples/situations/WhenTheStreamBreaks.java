@@ -19,7 +19,7 @@ import java.util.List;
  *   breaks before the first word:
  *   [Roses are red]
  *   breaks after two words:
- *   for your log: java.io.IOException: Connection reset
+ *   for your log: Connection reset
  *   [Roses are] ... sorry, the connection broke. Shall I start again?
  *
  * TRY IT (no key needed)
