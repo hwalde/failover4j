@@ -40,7 +40,8 @@ public class PlainJavaExample {
                 .build();
 
         // Your code asks one endpoint, the way it always did. Failover4J decides which one, and asks another if it fails.
-        System.out.println(llm.<String>call(endpoint -> ask(endpoint, "Why is the sky blue? One sentence.")));
+        String answer = llm.call(endpoint -> ask(endpoint, "Why is the sky blue? One sentence."));
+        System.out.println(answer);
         llm.status().forEach(System.out::println);
     }
 

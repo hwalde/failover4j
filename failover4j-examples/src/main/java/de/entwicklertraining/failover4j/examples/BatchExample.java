@@ -61,7 +61,8 @@ public class BatchExample {
                 threads.submit(() -> {
                     atOnce.acquire();
                     try {
-                        outcome.complaints().put(mail, models.<Boolean>call(model -> isComplaint(client, model, mail)));
+                        boolean complaint = models.call(model -> isComplaint(client, model, mail));
+                        outcome.complaints().put(mail, complaint);
                     } catch (AllRoutesFailedException e) {
                         outcome.later().add(mail);          // rule 3, never: put(mail, false)
                     } finally {

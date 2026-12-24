@@ -36,7 +36,8 @@ public class OfficialSdksExample {
                 .route("claude", claude("anthropic/claude-haiku-5.5"))
                 .build();
 
-        System.out.println(llm.<String>call(model -> model.ask("Why is the sky blue? One sentence.")));
+        String answer = llm.call(model -> model.ask("Why is the sky blue? One sentence."));
+        System.out.println(answer);
     }
 
     // Both go through OpenRouter, so that one key is enough for this example. Leave out baseUrl to ask OpenAI and

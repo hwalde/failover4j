@@ -28,7 +28,8 @@ public class WhenTheModelIsRetired {
                 .onAlert(alert -> System.out.println("MAIL TO YOU: " + alert.message()))
                 .build();
 
-        System.out.println(llm.<String>call(model -> ask(model)));
+        String answer = llm.call(model -> ask(model));
+        System.out.println(answer);
         Thread.sleep(200);      // the alert is sent in the background
 
         // Only this model is left out. Others of the same provider, with the same key, go on working.

@@ -92,7 +92,7 @@ mvn -q -pl failover4j-examples exec:java
 
 ## Was machst du, wenn …?
 
-Vierzehn Situationen, jede in einer Datei, die du lesen, ohne Schlüssel starten und kopieren kannst. Zum Beispiel:
+Sechzehn Situationen, jede in einer Datei, die du lesen, ohne Schlüssel starten und kopieren kannst. Zum Beispiel:
 
 - [… der Anbieter ausfällt?](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheProviderIsDown.java) Noch einmal versuchen, wechseln und zurückkommen, wenn es vorbei ist.
 - [… dein API-Key abgelaufen ist?](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenYourApiKeyExpired.java) Deine Nutzer merken nichts. Wer sagt es dann dir?

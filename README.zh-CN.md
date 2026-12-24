@@ -83,7 +83,7 @@ mvn -q -pl failover4j-examples exec:java
 
 ## 遇到这些情况，你怎么办？
 
-十四种情况，每种一个文件：可以读，无需密钥就能运行，也可以直接复制。比如：
+十六种情况，每种一个文件：可以读，无需密钥就能运行，也可以直接复制。比如：
 
 - [服务商宕机了？](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheProviderIsDown.java)再试一次，切换，等它恢复后再切回来。
 - [你的 API 密钥过期了？](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenYourApiKeyExpired.java)你的用户毫无察觉。那谁来告诉你？

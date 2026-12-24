@@ -8,7 +8,7 @@ import de.entwicklertraining.failover4j.RouteStatus;
  * THE SITUATION
  * You have a typo in your code: "temprature" instead of "temperature". The provider answers "400 Bad Request".
  *
- * The next provider would not like it any better. If you switched now, all three would reject your request, and your log
+ * The next provider would reject it for the same reason. If you switched now, all three would reject your request, and your log
  * would look as if all of them were down. Worse: if you blocked them for it, they would be gone for all your other users,
  * whose requests are fine. So this is the one case in which Failover4J does NOT switch.
  *

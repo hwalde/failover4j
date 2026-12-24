@@ -91,7 +91,7 @@ mvn -q -pl failover4j-examples exec:java
 
 ## What do you do if …?
 
-Fourteen situations, each in one file that you can read, run without a key, and copy. For example:
+Sixteen situations, each in one file that you can read, run without a key, and copy. For example:
 
 - [… the provider is down?](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheProviderIsDown.java) Try again, switch, and come back when it is over.
 - [… your API key has expired?](failover4j-examples/src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenYourApiKeyExpired.java) Your users notice nothing. So who tells you?

@@ -36,7 +36,8 @@ public class WhenYouDoNotLikeTheAnswer {
     }
 
     private static String slogan(String model, Attempt attempt) {
-        // Step 1: the prompt. If an answer has been rejected before, tell this model why.
+        // Step 1: the prompt. If an answer has been rejected before, tell this model why. feedback() is an Optional:
+        // empty at the first attempt, after that it has the text from step 3.
         String prompt = "A slogan for a flower shop, 8 words at most."
                 + attempt.feedback().map(why -> " Your colleague's answer was rejected: " + why).orElse("");
         System.out.println("prompt for " + model + ": " + prompt);
@@ -55,6 +56,8 @@ public class WhenYouDoNotLikeTheAnswer {
         return slogan;
 
         // The provider is not blocked for this. It works, its answer just was not to your taste.
+        // And if you reject the answers of all models? Then there is an AllRoutesFailedException with every reason in it.
+        // What to do with that is shown in WhenNobodyAnswers.
     }
 
     // ---- Backstage: plays the models. In your application your client is here. ----

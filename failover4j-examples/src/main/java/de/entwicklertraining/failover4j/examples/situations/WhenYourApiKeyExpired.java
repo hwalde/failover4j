@@ -40,12 +40,16 @@ public class WhenYourApiKeyExpired {
                 .onAlert(alert -> System.out.println("MAIL TO YOU: " + alert.message()))
                 .build();
 
-        System.out.println("1: " + llm.<String>call(model -> ask(model)));
+        // The lambda is your code. Failover4J calls it with "gpt", and if that fails, with "claude".
+        String first = llm.call(model -> ask(model));
+        System.out.println("1: " + first);
         Thread.sleep(200);      // alerts are sent in the background, so that no user has to wait for your mail server
 
         // gpt is not asked any more. Nobody waits for a request that is bound to fail, and there is no second mail.
-        System.out.println("2: " + llm.<String>call(model -> ask(model)));
-        System.out.println("3: " + llm.<String>call(model -> ask(model)));
+        String second = llm.call(model -> ask(model));
+        System.out.println("2: " + second);
+        String third = llm.call(model -> ask(model));
+        System.out.println("3: " + third);
 
         // Your health page can show what is wrong.
         RouteStatus gpt = llm.status().get(0);
@@ -56,7 +60,8 @@ public class WhenYourApiKeyExpired {
 
         // Failover4J looks every 15 minutes whether the problem is solved. If you do not want to wait, say so.
         llm.reset("gpt");
-        System.out.println("4: " + llm.<String>call(model -> ask(model)));
+        String fourth = llm.call(model -> ask(model));
+        System.out.println("4: " + fourth);
     }
 
     // ---- Backstage: plays the providers. In your application your client is here. ----
@@ -64,6 +69,8 @@ public class WhenYourApiKeyExpired {
     private static String ask(String model) {
         // Read the key for every call, not once at the start. Otherwise a new key needs a restart.
         if (model.equals("gpt") && KEY.get().equals("old-key")) {
+            // You do not have to throw this yourself. Spring AI, LangChain4j and the SDKs throw an exception of their own,
+            // and Failover4J understands it. Only for Java's HttpClient you need HttpFailureException.check(response).
             throw new HttpFailureException(401, "Your API key has expired.", null);
         }
         return model + " answers";

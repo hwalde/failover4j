@@ -42,9 +42,10 @@ public class WhenTheStreamBreaks {
             llm.call((model, attempt) -> stream(model, attempt, page, breaksAfter));
             System.out.println("[" + page + "]");
         } catch (AllRoutesFailedException e) {
-            throw e;                                    // nobody has said a word, treat it like any other failure
+            // Nobody has said a word. That is the usual case "nobody answered", see WhenNobodyAnswers.
+            throw e;
         } catch (RuntimeException e) {
-            // The answer had already begun. Keep what is there and offer to start again.
+            // Any other exception: the answer had already begun, and this is what the connection said. Keep what is there and offer to start again.
             System.out.println("[" + page + "] ... sorry, the connection broke. Shall I start again?");
         }
     }
@@ -54,7 +55,8 @@ public class WhenTheStreamBreaks {
         for (int i = 0; i < words.size(); i++) {
             if (model.equals("gpt") && i == breaksAfter) throw new IOException("Connection reset");     // backstage
             String word = words.get(i);
-            // Show every piece inside of commit. The first commit says: from now on this model has to finish it.
+            // Show every piece inside of commit. Nothing to do with Git or a database: "commit" means that you are tied to
+            // this model now, because your user has seen something of it. Only the first call decides that.
             // It also protects you against a model that was given up because it was too slow and starts to talk now.
             attempt.commit(() -> page.append(word));
         }

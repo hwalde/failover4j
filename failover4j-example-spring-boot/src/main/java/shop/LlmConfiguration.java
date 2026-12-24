@@ -13,6 +13,8 @@ import org.springframework.context.annotation.Primary;
 
 import java.time.Duration;
 
+import static de.entwicklertraining.failover4j.UnusableAnswerException.throwIf;
+
 /** All there is to do. The rest of the application stays the way it was. */
 @Configuration
 class LlmConfiguration {
@@ -36,6 +38,11 @@ class LlmConfiguration {
     @Bean
     @Primary
     ChatModel chatModel(Failover<ChatModel> llm) {
-        return FailoverChatModel.of(llm);
+        // The check is optional: if you do not like an answer, say why, and the next model gets to read it.
+        // It works for /ask. Not for /stream, there your visitor has read the answer before you could check it.
+        return FailoverChatModel.of(llm).withCheck(response -> {
+            String text = response.getResult() == null ? null : response.getResult().getOutput().getText();
+            if (text != null) throwIf(text.length() > 1000, "two sentences at most, this had " + text.length() + " letters");
+        });
     }
 }

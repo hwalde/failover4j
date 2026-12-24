@@ -25,8 +25,10 @@ public class WhenTheCreditIsGone {
     public static void main(String[] args) {
         Failover<String> llm = Failover.<String>builder()
                 // Both of these use the same key. Tell Failover4J, by giving them the same account name.
-                .route("deepseek", "deepseek", o -> o.account("openrouter"))
-                .route("gpt", "gpt", o -> o.account("openrouter"))
+                // First a name for your log, then what your lambda gets (here the name again, it could be a client or a
+                // record), then the options of this route.
+                .route("deepseek", "deepseek", options -> options.account("openrouter"))
+                .route("gpt", "gpt", options -> options.account("openrouter"))
                 // This one has a wallet of its own. Without such a route you have no real failover.
                 .route("claude", "claude")
                 .build();

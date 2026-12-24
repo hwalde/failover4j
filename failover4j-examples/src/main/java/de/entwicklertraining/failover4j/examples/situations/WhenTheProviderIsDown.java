@@ -46,7 +46,7 @@ public class WhenTheProviderIsDown {
         outage = false;
         Thread.sleep(3_500);
 
-        // The break is over, so one call finds out whether gpt works again. It does, and everything is as before.
+        // The break is over, so gpt is asked again. It answers, and everything is as before.
         // Had it failed, the next break would have been twice as long.
         tell("3rd question", llm.callForResult(model -> ask(model, "Hello?")));
     }

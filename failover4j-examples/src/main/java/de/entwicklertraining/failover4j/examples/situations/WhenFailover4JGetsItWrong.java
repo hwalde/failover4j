@@ -3,7 +3,6 @@ package de.entwicklertraining.failover4j.examples.situations;
 import de.entwicklertraining.failover4j.Failover;
 import de.entwicklertraining.failover4j.Failure;
 import de.entwicklertraining.failover4j.FailureKind;
-import de.entwicklertraining.failover4j.Reaction;
 import de.entwicklertraining.failover4j.Result;
 
 /*
@@ -40,16 +39,15 @@ public class WhenFailover4JGetsItWrong {
                 .route("mini")
                 // Step 2: say what it means. ACCOUNT: switch at once, alert once, leave the route out until it is fixed.
                 .classify(CostCentreException.class, FailureKind.ACCOUNT)
-                // If the type is not enough, look inside. Return null if you have no opinion.
-                .classify(e -> String.valueOf(e.getMessage()).contains("maintenance") ? FailureKind.UNAVAILABLE : null)
-                // Step 3, only if you need it: change what happens. Here a refusal is final.
-                .on(FailureKind.REFUSED, Reaction.ABORT)
                 .build();
 
         Result<String> result = llm.callForResult(model -> ask(model));
 
         System.out.println(result.value());
         result.failures().forEach(f -> System.out.println(f.route() + ": " + f.failure()));
+
+        // That is enough for most cases. If the type of the exception is not enough, there is classify(e -> ...), and
+        // on(kind, reaction) changes what happens: https://github.com/hwalde/failover4j/blob/main/docs/failures.md
 
         // Is it an exception of a public provider? Then please send it to me, and everybody has one rule less to write:
         // https://github.com/hwalde/failover4j/issues

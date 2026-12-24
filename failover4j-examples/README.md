@@ -22,12 +22,22 @@ mvn -q -pl failover4j-examples exec:java -Dexample=situations.WhenYourApiKeyExpi
 
 If you have time for three, take the ones in bold.
 
+Two things that surprise people at first:
+
+- **Put the answer into a variable.** `String answer = llm.call(model -> ...);` always works. Directly inside of
+  `System.out.println(...)` the compiler does not know which type you mean, and you have to write `llm.<String>call(...)`.
+- **You do not have to throw anything yourself.** The pretend providers throw an `HttpFailureException`. In your application
+  your client throws its own exceptions, and Failover4J understands them. Only Java's `HttpClient` needs
+  `HttpFailureException.check(response)`.
+
 | Your situation | Example | What you learn |
 |---|---|---|
 | The provider is down | [**WhenTheProviderIsDown**](src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheProviderIsDown.java) | routes, retries, and how a provider comes back |
 | Your API key has expired | [**WhenYourApiKeyExpired**](src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenYourApiKeyExpired.java) | how you hear about it although your users notice nothing |
 | You do not like the answer | [**WhenYouDoNotLikeTheAnswer**](src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenYouDoNotLikeTheAnswer.java) | rejecting an answer and telling the next model why |
-| Your credit is used up | [WhenTheCreditIsGone](src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheCreditIsGone.java) | two models, one wallet |
+| You do not like it, but cannot say why | [WhenTheAnswerIsBoring](src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheAnswerIsBoring.java) | a second model as the judge |
+| You have only one provider | [WhenYouHaveOnlyOneProvider](src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenYouHaveOnlyOneProvider.java) | what works without a second one |
+| Your credit is used up | [WhenTheCreditIsGone](src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheCreditIsGone.java) | two models that share one account |
 | Too many requests | [WhenYouHitTheRateLimit](src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenYouHitTheRateLimit.java) | when waiting is worth it, and when it is not |
 | The provider says nothing at all | [WhenTheProviderHangs](src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheProviderHangs.java) | time limits |
 | The answers come drop by drop | [WhenTheModelIsTooSlow](src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheModelIsTooSlow.java) | a minimum speed |
