@@ -34,7 +34,7 @@ Only what you cannot find out. Usually:
 4. Set `attemptTimeout` and `totalTimeout` according to the answers from step 2.
 5. Connect `onAlert` with something a human reads.
 6. Switch off the retries of the client.
-7. Reject answers that cannot be used with `UnusableAnswerException`. Repair first, be lenient, reject last.
+7. Reject answers that cannot be used: `withCheck` on the adapters, `UnusableAnswerException` in a lambda. Repair first, be lenient, reject last.
 8. Let `AllRoutesFailedException` reach a place that can say so honestly or try again later.
 
 ## 4. Check

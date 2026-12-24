@@ -33,6 +33,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * StreamingChatModel model = FailoverStreamingChatModel.of(openAi, anthropic);
  * }</pre>
  *
+ * <p>There is no check for answers here: when a stream has ended, your user has already read it.
+ *
  * <p>LangChain4j's experimental variant that returns a {@code Publisher} is not supported.
  */
 public final class FailoverStreamingChatModel implements StreamingChatModel {

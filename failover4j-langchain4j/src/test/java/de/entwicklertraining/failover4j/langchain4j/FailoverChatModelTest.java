@@ -272,4 +272,13 @@ class FailoverChatModelTest {
         assertThat(heard.get()).isInstanceOf(java.io.UncheckedIOException.class);
         assertThat(streaming.status()).allMatch(status -> status.available());
     }
+
+    @Test
+    void theNextModelHearsWhyTheFirstAnswerWasRejected() {
+        FailoverChatModel llm = FailoverChatModel.of(openAi, anthropic).withCheck(response -> UnusableAnswerException
+                .throwIf(response.aiMessage().text().contains("openai"), "expected 3 ideas, got 2"));
+        llm.chat("hi");
+        assertThat(provider.requests.get("openai")).doesNotContain("expected 3 ideas");
+        assertThat(provider.requests.get("anthropic")).contains("hi", "expected 3 ideas, got 2");
+    }
 }

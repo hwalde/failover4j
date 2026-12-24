@@ -18,7 +18,7 @@ Failover<String> models = Failover.of("deepseek/deepseek-v4-flash-0731", "openai
 String answer = models.call(model -> ask(model, "Which flights leave for Munich today?"));
 ```
 
-`ask` is your code. It can use Spring AI, LangChain4j, OpenRouter4J, an official SDK or a plain `HttpClient`.
+A *route* is a model or a provider, in whatever form your code needs it. Here it is just a name. `ask` is your code. It can use Spring AI, LangChain4j, OpenRouter4J, an official SDK or a plain `HttpClient`.
 Called like this, Failover4J never sees your request. It only looks at what comes back.
 
 **[Watch it fail in seven ways, without a key →](#seven-ways-to-fail-without-a-key)**
@@ -49,10 +49,10 @@ behind this library: **ask why first, then react.**
 | What went wrong | How it looks | What Failover4J does | Route left out? |
 |---|---|---|---|
 | Rate limit | `429` | waits as long as `Retry-After` says, or switches if that takes longer than 5 s | briefly |
-| Provider down | `500`, `503`, `529`, connection lost | asks twice more with exponential backoff and jitter, then switches | 1 min, doubling up to 15 |
+| Provider down | `500`, `503`, `529`, connection lost | asks twice more, waiting a little longer each time, then switches | 1 min, doubling up to 15 |
 | Provider hangs | nothing | interrupts the call, switches | 1 min, doubling up to 15 |
 | Provider too slow | `200`, eventually | measures tokens per second *(opt-in)* | 1 min, doubling up to 15 |
-| Your account | `401`, `402`, `403`, and `429` without credit | switches at once, **alerts you once** | until fixed, checks every 15 min |
+| Your account there | `401`, `402`, `403`, and `429` without credit | switches at once, **alerts you once** | until fixed, checks every 15 min |
 | Model retired | `404`, "not a valid model ID" | switches at once, **alerts you once** | until fixed, checks every 15 min |
 | Conversation too long | `400`, `413` | tries the next model, its window may be larger | no |
 | Model cannot do it | no tools, no images | tries the next model | no |
@@ -129,7 +129,11 @@ String json = llm.call(endpoint -> HttpFailureException.check(http.send(request(
 ```
 
 **openai-java, anthropic-java, google-genai, AWS Bedrock.** Just call them inside the lambda.
-[Every integration, and how to switch off the retries your SDK does on its own →](docs/integrations.md)
+
+> **Switch off the retries of your client**, for most of them with `maxRetries(0)`. Otherwise 3 attempts there times 3
+> here make 9.
+
+[Every integration, and where to find that switch →](docs/integrations.md)
 
 ## When one line is not enough
 
@@ -144,7 +148,15 @@ Failover<ChatModel> llm = Failover.<ChatModel>builder()
         .build();
 ```
 
-**Reject an answer, and tell the next model why.**
+**Reject an answer, and tell the next model why.** With the `ChatModel` adapters it takes one line, and the reason is
+appended to the next request:
+
+```java
+ChatModel model = FailoverChatModel.of(openAi, anthropic)
+        .withCheck(response -> UnusableAnswerException.throwIf(count(response) != 3, "expected 3 ideas"));
+```
+
+With `Failover` itself you decide where the reason goes:
 
 ```java
 List<String> ideas = models.call((model, attempt) -> {
@@ -184,6 +196,8 @@ cluster-wide rate limits, tokenizers, a schema for thinking budgets. I never fin
 So this one does a single job, and you can check how well:
 
 - **More than 200 tests** run on every push, without calling a single provider. Where time matters, the clock is faked.
+- **A crowd.** 200 calls at once against a server that limits, hangs, breaks and talks nonsense: all of them get their
+  answer, and you get one alert at most.
 - **Real SDKs, really failing.** openai-java, anthropic-java, google-genai, Bedrock and OpenRouter4J run against a
   server that misbehaves on command: ten kinds of failure each, and every one has to be recognised. Spring AI and
   LangChain4j get the same treatment, including streams that break off in the middle.
@@ -197,7 +211,8 @@ It is version 0.1.0 all the same. The API may still change before 1.0, and the [
 ## Questions you may have
 
 **Why not Resilience4j or Failsafe?** They are good, and they know nothing about LLMs. For them a 429 is a 429. You
-would have to write the table above yourself, for every provider. If you want a client-side rate limiter, use theirs
+would have to write the table above yourself, for every provider. If you already have a setup with Resilience4j that you
+like, take only the diagnosis: `Failure.of(exception).kind()` works on its own. If you want a client-side rate limiter, use theirs
 *inside* the lambda, that fits nicely.
 
 **LangChain4j has a failover router of its own, doesn't it?** Yes, in beta, in the community repository. As of December

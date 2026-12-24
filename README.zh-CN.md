@@ -5,7 +5,7 @@
 <h3 align="center">故障转移，不过是一个 <code>for</code> 循环。<br>难的是弄清楚调用<i>为什么</i>失败。</h3>
 
 <p align="center">Failover4J 替你的 LLM 调用搞定难的那部分。你现有的客户端照用不误。<br>
-Java 21 · 零依赖 · MIT</p>
+Java 21 · 核心零依赖 · MIT</p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/failover-zh-dark.svg">
@@ -18,7 +18,9 @@ Failover<String> models = Failover.of("deepseek/deepseek-v4-flash-0731", "openai
 String answer = models.call(model -> ask(model, "Which flights leave for Munich today?"));
 ```
 
-`ask` 是你自己的代码，里面用 Spring AI、LangChain4j、OpenRouter4J、官方 SDK 还是原生 `HttpClient` 都行。Failover4J 根本看不到你的请求，只看返回了什么。
+*路由*（route）就是一个模型或一家服务商，写成你的代码需要的样子。这里它只是一个名字。`ask` 是你自己的代码，里面用 Spring AI、LangChain4j、OpenRouter4J、官方 SDK 还是原生 `HttpClient` 都行。这样调用时，Failover4J 根本看不到你的请求，只看返回了什么。
+
+**[看它以七种方式失败，无需密钥 →](#七种失败方式无需密钥)**
 
 ## 这个循环，你多半也写过
 
@@ -43,26 +45,31 @@ for (var model : models) {
 | 出了什么问题 | 表现 | Failover4J 怎么做 | 该路由是否暂停使用？ |
 |---|---|---|---|
 | 触发限流 | `429` | 按 `Retry-After` 等待；如果要等 5 秒以上，就切换 | 短暂停用 |
-| 服务商宕机 | `500`、`503`、`529`、连接中断 | 按指数退避加抖动再试两次，然后切换 | 1 分钟，逐次翻倍，最长 15 分钟 |
+| 服务商宕机 | `500`、`503`、`529`、连接中断 | 再试两次，每次多等一会儿，然后切换 | 1 分钟，逐次翻倍，最长 15 分钟 |
 | 服务商卡死 | 没有任何响应 | 中断调用，切换 | 1 分钟，逐次翻倍，最长 15 分钟 |
 | 服务商太慢 | `200`，总算来了 | 测量每秒 token 数 *（需手动开启）* | 1 分钟，逐次翻倍，最长 15 分钟 |
-| 你的账户有问题 | `401`、`402`、`403`，以及余额不足的 `429` | 立即切换，并**通知你一次** | 直到修复为止，每 15 分钟检查一次 |
+| 你在服务商那里的账户有问题 | `401`、`402`、`403`，以及余额不足的 `429` | 立即切换，并**通知你一次** | 直到修复为止，每 15 分钟检查一次 |
 | 模型已下线 | `404`、“not a valid model ID” | 立即切换，并**通知你一次** | 直到修复为止，每 15 分钟检查一次 |
 | 对话太长 | `400`、`413` | 试下一个模型，它的上下文窗口也许更大 | 否 |
+| 模型做不到 | 不支持工具、不支持图片 | 试下一个模型 | 否 |
 | 模型拒绝回答 | 内容过滤 | 试下一个模型 | 否 |
 | 答案没法用 | `200`，但内容为空、JSON 损坏，或没通过你自己的检查 | 告诉下一个模型哪里不对 | 否 |
 | **你的请求写错了** | `400` | **停下**，并抛出你原本的异常 | 否 |
+
+通知默认是日志里的一条 `ERROR`。用 `onAlert` 可以把它变成邮件，或者任何你会看的东西。
 
 最后一行比看上去更重要。如果因为你自己的笔误就把某家服务商屏蔽掉，那你的其他所有用户也都用不了它了。
 
 光看状态码分不清这些情况，所以 Failover4J 还会读错误文本。Anthropic 用 `400` 表示余额用完。Gemini 用 `400` 表示密钥错误，而它普通的每分钟限流写的却是“You exceeded your current quota, please check your plan and billing details”，听着像是没钱了，其实不是。
 [全部失败原因及识别方式 →](docs/failures.md)（英文）
 
-## 半分钟看到效果，无需密钥
+## 七种失败方式，无需密钥
+
+你需要 JDK 21 和 Maven。演示里的服务商都是模拟的：不联网，不要密钥，不花钱。第一次构建会下载依赖。
 
 ```bash
 git clone https://github.com/hwalde/failover4j.git && cd failover4j
-mvn -q install -DskipTests
+mvn -q -pl failover4j-examples -am install -DskipTests
 mvn -q -pl failover4j-examples exec:java
 ```
 
@@ -76,7 +83,7 @@ mvn -q -pl failover4j-examples exec:java
 
 ## 搭配你现有的技术栈
 
-> Failover4J 尚未发布到 Maven Central。首次发布之前，执行上面的 `mvn install` 会把 `0.1.0` 版本装进你的本地仓库。
+> Failover4J 尚未发布到 Maven Central。首次发布之前，在本地检出的代码里执行 `mvn install -DskipTests` 会把 `0.1.0` 版本装进你的本地仓库。
 
 ```xml
 <dependency>
@@ -112,7 +119,10 @@ String json = llm.call(endpoint -> HttpFailureException.check(http.send(request(
 ```
 
 **openai-java、anthropic-java、google-genai、AWS Bedrock。** 直接在 lambda 里调用即可。
-[全部集成方式，以及如何关掉 SDK 自带的重试 →](docs/integrations.md)（英文）
+
+> **请关掉你的客户端自带的重试**，多数情况下是 `maxRetries(0)`。否则那边 3 次乘以这边 3 次，就是 9 次。
+
+[全部集成方式，以及这个开关在哪里 →](docs/integrations.md)（英文）
 
 ## 一行不够用的时候
 
@@ -127,7 +137,14 @@ Failover<ChatModel> llm = Failover.<ChatModel>builder()
         .build();
 ```
 
-**拒收答案，并告诉下一个模型原因。**
+**拒收答案，并告诉下一个模型原因。** 用 `ChatModel` 适配器只需一行，原因会附加到下一次请求里：
+
+```java
+ChatModel model = FailoverChatModel.of(openAi, anthropic)
+        .withCheck(response -> UnusableAnswerException.throwIf(count(response) != 3, "expected 3 ideas"));
+```
+
+直接使用 `Failover` 时，原因放在哪里由你决定：
 
 ```java
 List<String> ideas = models.call((model, attempt) -> {
@@ -137,10 +154,10 @@ List<String> ideas = models.call((model, attempt) -> {
 });
 ```
 
-**流式输出。** 第一个 token 出来之前，谁都可以接手。之后就谁也不行了，因为你的用户已经读了半句话。`commit()` 标记的就是这一刻；已被放弃的模型迟来的 token，绝不会漏到用户那里。
+**流式输出。** 第一个 token 出来之前，谁都可以接手。之后就谁也不行了，因为你的用户已经读了半句话。`commit` 标记的就是这一刻。已被放弃的模型迟来的 token，绝不会漏到用户那里；用户关掉浏览器，也不会算到服务商头上。
 
 ```java
-models.call((model, attempt) -> stream(model, prompt, token -> { attempt.commit(); print(token); }));
+models.call((model, attempt) -> stream(model, prompt, token -> attempt.commit(() -> print(token))));
 ```
 
 **随时掌握状况。** `llm.status()` 用于健康检查页面，`onEvent` 用于指标；如果谁都没能回答，还有一个异常把来龙去脉全告诉你：
@@ -154,13 +171,14 @@ AllRoutesFailedException: No route answered within 3.3 s:
 
 [全部设置及默认值 →](docs/configuration.md)（英文） · [实用示例：批处理任务、指标、集群共享状态、测试你的故障转移 →](docs/recipes.md)（英文）
 
-## 凭什么敢用在生产环境
+## 它从哪里来，以及怎样验证
 
 这是我的第三次尝试。第一版跑在我自己的一个应用里，那里有 25 处不同的地方要调用 LLM，它至今仍在运行。上面那张表，大部分都是它教给我的。第二版想做到面面俱到：数据库、集群级限流、分词器、思考预算的 schema。我一直没把它做完。
 
 所以这一版只做一件事，做得怎么样，你可以自己查：
 
-- **180 多个测试**，每次 push 都会运行，不调用任何一家服务商。凡是与时间有关的地方，用的都是模拟时钟。
+- **200 多个测试**，每次 push 都会运行，不调用任何一家服务商。凡是与时间有关的地方，用的都是模拟时钟。
+- **蜂拥而至。** 200 个调用同时打向一台会限流、卡死、崩溃、胡说八道的服务器：每个调用都拿到了答案，而你最多收到一次通知。
 - **真实的 SDK，真实的失败。** openai-java、anthropic-java、google-genai、Bedrock 和 OpenRouter4J 会连上一台按指令捣乱的服务器：每个 SDK 十种失败，每一种都必须识别出来。Spring AI 和 LangChain4j 也是同等待遇，包括中途断掉的流。
 - **真实的服务商。** 有一个可选的在线测试，会把错误的密钥发给 OpenAI、DeepSeek、Mistral 和 Google，把已失效的模型名发给 OpenRouter。跑一次花费不到一美分。
 - **小到可以通读。** 从 [`Run.java`](failover4j/src/main/java/de/entwicklertraining/failover4j/Run.java) 看起，那就是那个循环。
@@ -169,9 +187,9 @@ AllRoutesFailedException: No route answered within 3.3 s:
 
 ## 你可能想问
 
-**为什么不用 Resilience4j 或 Failsafe？** 它们很好，只是对 LLM 一无所知。在它们眼里，429 就是 429。上面那张表得由你自己来写，而且每家服务商都要写一遍。如果你需要客户端限流器，就把它们的放在 lambda *里面*用，配合得很好。
+**为什么不用 Resilience4j 或 Failsafe？** 它们很好，只是对 LLM 一无所知。在它们眼里，429 就是 429。上面那张表得由你自己来写，而且每家服务商都要写一遍。如果你已经有一套用得顺手的 Resilience4j 配置，那就只拿走诊断部分：`Failure.of(exception).kind()` 可以单独使用。如果你需要客户端限流器，就把它们的放在 lambda *里面*用，配合得很好。
 
-**LangChain4j 不是自带故障转移路由吗？** 有，在社区仓库里，目前是 beta。截至 2026 年 12 月，它遇到任何错误都会让模型进入冷却，包括你自己写错的请求，而且它说不出失败的原因。如果你只用 LangChain4j，而这对你已经够了，那就用它。
+**LangChain4j 不是自带故障转移路由吗？** 有，在社区仓库里，目前是 beta。截至 2026 年 12 月（[文档](https://github.com/langchain4j/langchain4j/blob/main/docs/docs/integrations/model-router/model-router.md)），它遇到任何错误都会让模型进入冷却，包括你自己写错的请求，而且它说不出失败的原因。如果你只用 LangChain4j，而这对你已经够了，那就用它。
 
 **OpenRouter 已经在替我切换服务商了。** 没错，而且你应该用这个功能。只是，当你在 OpenRouter 的余额用完时，谁来顶替 OpenRouter？
 

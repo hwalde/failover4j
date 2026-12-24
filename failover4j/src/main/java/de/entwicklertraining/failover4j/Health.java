@@ -103,8 +103,7 @@ final class Health {
         memory.failures.increment();
         emit(new FailoverEvent.Failed(route.name(), failure, duration, attempt, retryIn));
         switch (failure.kind()) {
-            case UNUSABLE -> {
-                providerIsAlive(route, startedAt);
+            case UNUSABLE -> {   // no proof that the route works again
                 if (memory.unusable.incrementAndGet() >= UNUSABLE_ANSWERS_BEFORE_ALERT) {
                     alert(route.name(), route, failure, "Its last " + UNUSABLE_ANSWERS_BEFORE_ALERT
                             + " answers were all rejected. Check the prompt and your own check.");
@@ -161,7 +160,7 @@ final class Health {
     void reset(Route<?> route) {
         remove(route.key());
         remove(route.accountKey());
-        forgetAlerts(route);
+        for (FailureKind kind : FailureKind.values()) forgetAlert(route, kind);
         memory(route).forget();
     }
 
@@ -185,7 +184,8 @@ final class Health {
             }
         }
         if (recovered) {
-            forgetAlerts(route);
+            forgetAlert(route, FailureKind.ACCOUNT);
+            forgetAlert(route, FailureKind.MODEL_NOT_FOUND);
             LOG.log(System.Logger.Level.INFO, "{0}: works again", route.name());
             emit(new FailoverEvent.Recovered(route.name()));
         }
@@ -201,6 +201,8 @@ final class Health {
         } catch (RuntimeException e) {
             LOG.log(System.Logger.Level.WARNING, "BlockStore failed, " + route.name() + " is not blocked", e);
         }
+        // With hundreds of calls at once, each of them reports the same trouble. Once is enough.
+        if (current != null && current.isActive(block.since()) && current.kind() == block.kind()) return;
         LOG.log(System.Logger.Level.WARNING, "{0}: left out until {1}, {2}: {3}", route.name(), block.until(),
                 block.kind(), block.reason());
         emit(new FailoverEvent.Blocked(route.name(), block.kind(), block.until()));
@@ -223,10 +225,8 @@ final class Health {
         }
     }
 
-    private void forgetAlerts(Route<?> route) {
-        for (FailureKind kind : FailureKind.values()) {
-            for (String key : List.of(route.name(), route.key(), route.accountKey())) alerted.remove(key + kind);
-        }
+    private void forgetAlert(Route<?> route, FailureKind kind) {
+        for (String key : List.of(route.name(), route.key(), route.accountKey())) alerted.remove(key + kind);
     }
 
     /** Once per incident, not once per call. On a thread of its own, because sending a mail takes time. */

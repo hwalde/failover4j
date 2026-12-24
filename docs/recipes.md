@@ -56,6 +56,10 @@ What one learns, the other knows.
 .patience(Duration.ofHours(1))
 ```
 
+If nobody can answer right now but waiting may help, the call keeps trying for that long, with growing pauses. It does not
+wait for things that waiting cannot repair, such as your own bad request. Every waiting call occupies its caller, so use
+virtual threads or a small pool.
+
 If you make very many calls, limit them yourself before the provider does. Failover4J leaves that to libraries that are
 good at it, inside the lambda:
 
@@ -65,6 +69,16 @@ llm.call(model -> rateLimiter.executeCallable(() -> ask(model, prompt)));    // 
 
 A `RequestNotPermitted` from Resilience4j is something you want to have classified:
 `.classify(RequestNotPermitted.class, FailureKind.RATE_LIMITED)`.
+
+## Keep Resilience4j, take only the diagnosis
+
+```java
+RetryConfig.custom()
+        .retryOnException(e -> Failure.of(e).kind() == FailureKind.RATE_LIMITED || Failure.of(e).kind() == FailureKind.UNAVAILABLE)
+        .build();
+```
+
+`Failure.of(exception)` works without a `Failover` and tells an empty wallet from a rate limit.
 
 ## Streaming with any client
 

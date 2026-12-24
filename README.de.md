@@ -18,7 +18,8 @@ Failover<String> models = Failover.of("deepseek/deepseek-v4-flash-0731", "openai
 String answer = models.call(model -> ask(model, "Welche Flüge gehen heute nach München?"));
 ```
 
-`ask` ist dein Code. Darin steckt Spring AI, LangChain4j, OpenRouter4J, ein offizielles SDK oder ein einfacher `HttpClient`.
+Eine *Route* ist ein Modell oder ein Anbieter, in der Form, die dein Code braucht. Hier ist es einfach ein Name. `ask` ist
+dein Code. Darin steckt Spring AI, LangChain4j, OpenRouter4J, ein offizielles SDK oder ein einfacher `HttpClient`.
 So aufgerufen bekommt Failover4J deine Anfrage nie zu sehen. Es schaut sich nur an, was zurückkommt.
 
 **[Sieh dir sieben Arten zu scheitern an, ohne Schlüssel →](#sieben-arten-zu-scheitern-ohne-schlüssel)**
@@ -49,10 +50,10 @@ Library: **Erst fragen, warum. Dann reagieren.**
 | Was ist schiefgegangen? | Wie sieht es aus? | Was tut Failover4J? | Wird die Route gesperrt? |
 |---|---|---|---|
 | Limit erreicht | `429` | wartet so lange, wie `Retry-After` sagt, oder wechselt, wenn das mehr als 5 s sind | kurz |
-| Anbieter gestört | `500`, `503`, `529`, Verbindung weg | fragt noch zweimal mit Exponential Backoff und Jitter, dann wechselt es | 1 min, verdoppelt sich bis 15 |
+| Anbieter gestört | `500`, `503`, `529`, Verbindung weg | fragt noch zweimal und wartet jedes Mal etwas länger, dann wechselt es | 1 min, verdoppelt sich bis 15 |
 | Anbieter hängt | nichts | bricht den Aufruf ab und wechselt | 1 min, verdoppelt sich bis 15 |
 | Anbieter zu langsam | `200`, irgendwann | misst die Tokens pro Sekunde *(auf Wunsch)* | 1 min, verdoppelt sich bis 15 |
-| Dein Konto | `401`, `402`, `403` und `429` ohne Guthaben | wechselt sofort und **gibt dir einmal Bescheid** | bis behoben, prüft alle 15 min |
+| Dein Konto beim Anbieter | `401`, `402`, `403` und `429` ohne Guthaben | wechselt sofort und **gibt dir einmal Bescheid** | bis behoben, prüft alle 15 min |
 | Modell abgeschaltet | `404`, „not a valid model ID“ | wechselt sofort und **gibt dir einmal Bescheid** | bis behoben, prüft alle 15 min |
 | Chatverlauf zu lang | `400`, `413` | fragt das nächste Modell, vielleicht passt bei ihm mehr hinein | nein |
 | Modell kann es nicht | keine Tools, keine Bilder | fragt das nächste Modell | nein |
@@ -129,7 +130,11 @@ String json = llm.call(endpoint -> HttpFailureException.check(http.send(request(
 ```
 
 **openai-java, anthropic-java, google-genai, AWS Bedrock.** Einfach im Lambda aufrufen.
-[Alle Anbindungen, und wie du die eingebauten Wiederholungen deines SDKs abschaltest (englisch) →](docs/integrations.md)
+
+> **Schalte die Wiederholungen deines Clients ab**, meistens mit `maxRetries(0)`. Sonst werden aus 3 Versuchen dort und 3
+> Versuchen hier 9.
+
+[Alle Anbindungen, und wo dieser Schalter sitzt (englisch) →](docs/integrations.md)
 
 ## Wenn eine Zeile nicht reicht
 
@@ -144,7 +149,15 @@ Failover<ChatModel> llm = Failover.<ChatModel>builder()
         .build();
 ```
 
-**Eine Antwort ablehnen und dem nächsten Modell sagen, warum.**
+**Eine Antwort ablehnen und dem nächsten Modell sagen, warum.** Mit den `ChatModel`-Adaptern reicht eine Zeile. Der Grund wird
+an die nächste Anfrage angehängt:
+
+```java
+ChatModel model = FailoverChatModel.of(openAi, anthropic)
+        .withCheck(response -> UnusableAnswerException.throwIf(count(response) != 3, "erwartet 3 Ideen"));
+```
+
+Mit `Failover` selbst entscheidest du, wo der Grund steht:
 
 ```java
 List<String> ideas = models.call((model, attempt) -> {
@@ -183,11 +196,13 @@ ganzen Cluster, Tokenizer, ein Schema für Thinking-Budgets. Fertig geworden ist
 
 Diese Version macht nur eine Sache, und wie gut, kannst du nachprüfen:
 
-- **Mehr als 200 Tests** laufen bei jedem Push, ohne einen einzigen Anbieter zu fragen. Wo es auf Zeit ankommt, ist die Uhr
-  gestellt.
+- **Mehr als 200 Tests** laufen bei jedem Push, ohne einen einzigen Anbieter zu fragen. Wo Zeit eine Rolle spielt, läuft
+  eine simulierte Uhr.
+- **Gedränge.** 200 Aufrufe gleichzeitig gegen einen Server, der begrenzt, hängt, abstürzt und Unsinn redet: Alle bekommen ihre
+  Antwort, und du bekommst höchstens einen Alarm.
 - **Echte SDKs, die wirklich scheitern.** openai-java, anthropic-java, google-genai, Bedrock und OpenRouter4J laufen gegen
-  einen Server, der sich auf Kommando danebenbenimmt: je zehn Arten von Fehlern, und jede muss erkannt werden. Spring AI und
-  LangChain4j müssen da auch durch, samt Streams, die mittendrin abreißen.
+  einen Server, der auf Kommando Fehler liefert: je zehn Arten, und jede muss erkannt werden. Spring AI und LangChain4j werden
+  genauso geprüft, samt Streams, die mittendrin abreißen.
 - **Echte Anbieter.** Ein Live-Test, den du einschalten kannst, schickt falsche Schlüssel an OpenAI, DeepSeek, Mistral und
   Google und tote Modellnamen an OpenRouter. Ein Durchlauf kostet weniger als einen Cent.
 - **Klein genug zum Lesen.** Fang mit
@@ -198,7 +213,8 @@ Es bleibt trotzdem Version 0.1.0. Bis 1.0 kann sich die API noch ändern, und da
 ## Was du dich vielleicht fragst
 
 **Warum nicht Resilience4j oder Failsafe?** Beide sind gut, und beide wissen nichts über LLMs. Für sie ist ein 429 ein 429. Die
-Tabelle oben müsstest du selbst schreiben, für jeden Anbieter. Wenn du auf deiner Seite Anfragen begrenzen willst, nimm sie
+Tabelle oben müsstest du selbst schreiben, für jeden Anbieter. Hast du mit Resilience4j schon etwas, das dir gefällt, nimm nur
+die Diagnose: `Failure.of(exception).kind()` funktioniert auch allein. Wenn du auf deiner Seite Anfragen begrenzen willst, nimm sie
 *im* Lambda, das passt gut zusammen.
 
 **LangChain4j hat doch selbst einen Failover-Router?** Ja, als Beta im Community-Repository. Stand Dezember 2026

@@ -243,4 +243,13 @@ class FailoverChatModelTest {
         assertThat(provider.asked).as("nobody else is asked").containsExactly("openai");
         assertThat(llm.failover().status()).allMatch(status -> status.available());
     }
+
+    @Test
+    void theNextModelHearsWhyTheFirstAnswerWasRejected() {
+        FailoverChatModel llm = FailoverChatModel.of(openAi, anthropic).withCheck(response -> UnusableAnswerException
+                .throwIf(response.getResult().getOutput().getText().contains("openai"), "expected 3 ideas, got 2"));
+        llm.call("hi");
+        assertThat(provider.requests.get("openai")).doesNotContain("expected 3 ideas");
+        assertThat(provider.requests.get("anthropic")).contains("hi", "expected 3 ideas, got 2");
+    }
 }

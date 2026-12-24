@@ -21,7 +21,7 @@ its own, each of them has to find out for itself.
 | `retries(n)` | 2 | How often the same route is asked again if waiting may help. |
 | `cooldown(first, max)` | 1 min, 15 min | How long a failing route is left out. Doubles with every relapse. |
 | `recheckEvery(d)` | 15 min | How often a route that needs a human is tried again. |
-| `patience(d)` | none | Wait up to this long if every route is blocked. For batch jobs. Comes on top of `totalTimeout`. |
+| `patience(d)` | none | Keep trying for up to this long if nobody answers but waiting may help. For batch jobs. Comes on top of `totalTimeout`. |
 | `minTokensPerSecond(n)` | off | Leaves out a route whose last five answers were slower (median). |
 | `on(kind, reaction)` | see [failures](failures.md) | Changes the reaction to a kind of failure. |
 | `classify(type, kind)`, `classify(rule)` | none | Your own rules for exceptions. |
@@ -36,16 +36,16 @@ its own, each of them has to find out for itself.
 **Somebody is waiting for the answer.** Decide how long they will, and set `totalTimeout` to that. An `attemptTimeout`
 of a third to a half leaves room for a second provider. `retries(1)` or `retries(0)` switches sooner.
 
-**A job at night.** Keep the timeouts and add `patience(Duration.ofHours(1))`. If every provider is out of capacity, the
-job waits for the first one to come back.
+**A job at night.** Keep the timeouts and add `patience(Duration.ofHours(1))`. If every provider is at its limit, the job
+waits until one names a time that has come, or has a look now and then if none does.
 
 **Reasoning models** may think for minutes without sending anything. Raise `attemptTimeout`, or stream: then only the time
 until the first token counts.
 
 ## Threads
 
-Your lambda runs on a virtual thread, because interrupting a virtual thread is the only reliable way to end a hanging
-HTTP call. It closes the connection, so you do not pay for an answer that nobody reads.
+Your lambda runs on a virtual thread. There an interrupt ends a hanging HTTP call whichever client you use, even if it blocks
+on an old-fashioned socket, and closes the connection.
 
 Thread-bound context does not follow automatically. If Micrometer's `context-propagation` is on the classpath, everything
 registered there does, and that includes traces. For a logging MDC:
@@ -65,7 +65,8 @@ registered there does, and that includes traces. For a logging MDC:
 
 ## Logging
 
-Failover4J logs to `System.Logger` with the name `de.entwicklertraining.failover4j`: a blocked route as `WARNING`, a route
+Failover4J logs to `System.Logger` with the name `de.entwicklertraining.failover4j`: a blocked route as `WARNING` (once, not
+once per call), a route
 that needs a human as `ERROR`, a recovery as `INFO`. Spring Boot shows that without further ado. With plain SLF4J add
 `org.slf4j:slf4j-jdk-platform-logging`.
 

@@ -12,7 +12,7 @@ call(…)
          └─ nobody can help        → throw the original exception
  └─ nobody answered
      ├─ ask the routes that are only cooling down once more
-     ├─ patience set? → wait for the first one to come back, start over
+     ├─ patience set? → wait, start over
      └─ AllRoutesFailedException
 ```
 

@@ -4,6 +4,8 @@ import de.entwicklertraining.failover4j.Attempt;
 import de.entwicklertraining.failover4j.Failover;
 import de.entwicklertraining.failover4j.UnusableAnswerException;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -22,6 +24,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
@@ -73,8 +76,8 @@ public final class FailoverChatModel implements ChatModel {
     }
 
     /**
-     * Looks at every complete response. Throw an {@link UnusableAnswerException} to reject it and ask the next model.
-     * Empty and refused answers are rejected anyway. Does not apply to streams, because the user has already seen them.
+     * Looks at every complete response. Throw an {@link UnusableAnswerException} to reject it and ask the next model,
+     * which is told the message, so say what you expected and what you got. Empty and refused answers are rejected anyway. Does not apply to streams, because the user has already seen them.
      */
     public FailoverChatModel withCheck(Consumer<ChatResponse> check) {
         return new FailoverChatModel(models, this.check.andThen(check));
@@ -87,10 +90,16 @@ public final class FailoverChatModel implements ChatModel {
 
     @Override
     public ChatResponse call(Prompt prompt) {
+        AtomicReference<String> rejection = new AtomicReference<>();
         return models.call((model, attempt) -> {
-            ChatResponse response = model.call(adapt(prompt, model));
+            ChatResponse response = model.call(adapt(withFeedback(prompt, rejection.get()), model));
             requireContent(response);
-            check.accept(response);
+            try {
+                check.accept(response);
+            } catch (UnusableAnswerException e) {
+                rejection.set(e.getMessage());
+                throw e;
+            }
             reportTokens(response, attempt);
             return named(response, attempt);
         });
@@ -123,6 +132,14 @@ public final class FailoverChatModel implements ChatModel {
     }
 
     // ---- request ----
+
+    /** So that the next model does not have to guess. */
+    private static Prompt withFeedback(Prompt prompt, String rejection) {
+        if (rejection == null) return prompt;
+        List<Message> messages = new ArrayList<>(prompt.getInstructions());
+        messages.add(new UserMessage("A previous answer to this was rejected: " + rejection + ". Please answer again."));
+        return prompt.mutate().messages(messages).build();
+    }
 
     /** Every provider has its own options class. Hands each of them the options it understands. */
     private static Prompt adapt(Prompt prompt, ChatModel model) {

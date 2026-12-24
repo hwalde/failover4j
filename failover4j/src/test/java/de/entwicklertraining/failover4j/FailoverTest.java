@@ -221,7 +221,7 @@ class FailoverTest {
         });
         assertThat(answer).isEqualTo("b");
         assertThat(asked).containsExactly("a", "b", "b");
-        assertThat(time.naps).containsExactly(Duration.ofMinutes(2));
+        assertThat(time.naps).as("until b comes back, and a little chance").containsExactly(Duration.ofSeconds(121));
     }
 
     @Test
@@ -564,5 +564,49 @@ class FailoverTest {
     @Test
     void aListIsNotARoute() {
         assertThatThrownBy(() -> Failover.of(List.of("a", "b"))).hasMessageContaining("one by one");
+    }
+
+    @Test
+    void patienceKeepsTryingWhileRoutesAreMerelyCoolingDown() {
+        Failover<String> llm = routes(b -> b.retries(0).patience(Duration.ofSeconds(30)), "a", "b");
+        String answer = llm.call(route -> {
+            asked.add(route);
+            if (asked.size() < 9) throw http(429, "slow down");   // no Retry-After, so the cooldown is a minute
+            return route;
+        });
+        assertThat(answer).isEqualTo("a");
+        assertThat(time.naps).containsExactly(Duration.ofSeconds(1), Duration.ofSeconds(2), Duration.ofSeconds(4), Duration.ofSeconds(8));
+    }
+
+    @Test
+    void patienceWaitsForALimitEvenIfTheOtherModelOnlyTalksNonsense() {
+        Failover<String> llm = routes(b -> b.retries(0).patience(Duration.ofSeconds(20)), "a", "b");
+        List<Exception> once = new ArrayList<>(List.of(http(429, "", "Retry-After", "3")));
+        assertThat(llm.<String>call(route -> {
+            UnusableAnswerException.throwIf(route.equals("a"), "broken JSON");
+            if (!once.isEmpty()) throw once.remove(0);
+            return route;
+        })).isEqualTo("b");
+    }
+
+    @Test
+    void nonsenseIsNoRecoveryAndNoNewAlert() throws Exception {
+        Failover<String> llm = routes(b -> b.retries(0), "a", "b");
+        var nonsense = failing(Map.of("a", new UnusableAnswerException("nonsense")));
+        for (int i = 0; i < 4; i++) {
+            llm.call(nonsense);
+            llm.call(failing(Map.of("a", http(503, ""))));
+            time.advance(Duration.ofMinutes(20));
+        }
+        assertThat(alerts.poll(2, TimeUnit.SECONDS)).isNotNull();
+        assertThat(alerts.poll(200, TimeUnit.MILLISECONDS)).isNull();
+        assertThat(events).doesNotContain(new FailoverEvent.Recovered("a"));
+    }
+
+    @Test
+    void proxiesAreNamedAfterTheirInterface() {
+        Object proxy = java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{java.util.concurrent.Callable.class}, (self, method, arguments) -> "x");
+        assertThat(Failover.of(proxy, proxy)).hasToString("Failover[Callable, Callable#2]");
     }
 }

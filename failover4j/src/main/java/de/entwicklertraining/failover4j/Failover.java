@@ -292,8 +292,8 @@ public final class Failover<R> {
         }
 
         /**
-         * For jobs that nobody is waiting for: if every route is blocked, wait up to this long for the first one to
-         * come back, instead of giving up. Comes on top of {@link #totalTimeout}. Default: do not wait.
+         * For jobs that nobody is waiting for: if no route answers, but waiting may change that, keep trying for up to
+         * this long instead of giving up. Comes on top of {@link #totalTimeout}. Default: do not wait.
          */
         public Builder<R> patience(Duration patience) {
             this.patience = positive(patience, "patience");
@@ -350,7 +350,7 @@ public final class Failover<R> {
         }
 
         /**
-         * Calls run on virtual threads, because that is the only way to stop a hanging one. Thread-bound context such
+         * Calls run on virtual threads, because there an interrupt stops a hanging one, whichever client is used. Thread-bound context such
          * as a logging MDC would get lost on the way. This function wraps the work and carries it over. You do not
          * need it for traces and everything else that is registered with Micrometer: if its context-propagation
          * library is on the classpath, it is used by default.
@@ -390,7 +390,9 @@ public final class Failover<R> {
         private static String nameOf(Object target) {
             // Not toString() for everything: names end up in logs, and a client or record may contain an API key.
             if (target instanceof CharSequence || target instanceof Enum) return target.toString();
-            String simple = target.getClass().getSimpleName();
+            Class<?> type = target.getClass();
+            if (java.lang.reflect.Proxy.isProxyClass(type)) type = type.getInterfaces()[0];   // AiServices and the like
+            String simple = type.getSimpleName();
             return simple.isEmpty() ? "route" : simple;
         }
     }

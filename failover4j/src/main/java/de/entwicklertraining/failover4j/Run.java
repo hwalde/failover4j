@@ -24,7 +24,6 @@ final class Run<R, T> {
     private static final Duration LONGEST_WAIT_BEFORE_SWITCHING = Duration.ofSeconds(5);
     /** Without one, waiting is the only chance. */
     private static final Duration LONGEST_WAIT_ON_THE_LAST_ROUTE = Duration.ofSeconds(60);
-    private static final Duration SHORTEST_NAP = Duration.ofMillis(100);
     private static final Duration FOREVER = Duration.ofDays(365);
     private static final int REMEMBERED_FAILURES = 50;
 
@@ -52,16 +51,30 @@ final class Run<R, T> {
 
     Result<T> execute() {
         Instant patienceEnds = start.plus(settings.patience());
+        int round = 0;
         while (true) {
             Result<T> result = askEveryRouteOnce();
             if (result != null) return result;
 
-            Instant reopening = earliestReopening();
-            boolean worthWaiting = !outOfTime && reopening != null && !reopening.isAfter(patienceEnds)
-                    && settings.time().now().isBefore(patienceEnds);
-            if (!worthWaiting) throw nobodyAnswered(reopening);
-            sleep(max(SHORTEST_NAP, Duration.between(settings.time().now(), reopening)));
+            Instant next = nextRound(++round);
+            if (outOfTime || next == null || next.isAfter(patienceEnds)) throw nobodyAnswered(earliestReopening());
+            sleep(Duration.between(settings.time().now(), next));
         }
+    }
+
+    /**
+     * When it is worth asking everybody again. Null if waiting changes nothing. A little chance is part of it, because
+     * hundreds of calls may be waiting for the same route.
+     */
+    private Instant nextRound(int round) {
+        Instant now = settings.time().now();
+        Instant reopening = earliestReopening();
+        if (reopening == null) return null;
+        Instant atReopening = reopening.plus(settings.backoff().delay(1, null));
+        if (routes.stream().allMatch(route -> !health.isBlocked(route) || health.isClosed(route))) return atReopening;
+        // A mere cooldown is a guess, so have a look earlier, but less and less often.
+        Instant earlier = now.plus(settings.backoff().delay(round, null));
+        return earlier.isBefore(atReopening) ? earlier : atReopening;
     }
 
     /** Returns null if no route answered. */
@@ -137,7 +150,8 @@ final class Run<R, T> {
                     return null;
                 }
                 if (delay.isPositive()) sleep(delay);
-                if (health.isClosed(route)) return null;
+                // Others may have learned in the meantime that it is no use.
+                if (health.isClosed(route) || alternatives && health.isBlocked(route)) return null;
             }
         }
     }
@@ -254,10 +268,6 @@ final class Run<R, T> {
 
     private Duration since(Instant instant) {
         return Duration.between(instant, settings.time().now());
-    }
-
-    private static Duration max(Duration a, Duration b) {
-        return a.compareTo(b) >= 0 ? a : b;
     }
 
     /** Your code runs on a thread of its own, so its stack trace does not show who called. This one does. */

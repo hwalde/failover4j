@@ -46,6 +46,8 @@ FailoverChatModel.of(Failover.<ChatModel>builder()
   `maxTokens` and tools for every model, options of a specific provider for models of that provider.
   **The model name of a request is ignored**, the route decides about it.
 - **Who answered?** `response.getMetadata().get(FailoverChatModel.ROUTE)`
+- **`withCheck`** rejects an answer and appends the reason to the request for the next model. Not for streams, your user
+  has read them by then.
 - **Streaming** switches until the first content or tool call arrives. An error after that reaches your subscriber.
 - **Traces** continue, because Micrometer's context is carried over.
 - **Structured output.** With `.entity(Ideas.class)` the JSON is parsed *behind* the model, so a `ChatModel` cannot notice
@@ -55,6 +57,9 @@ FailoverChatModel.of(Failover.<ChatModel>builder()
 Failover<ChatClient> clients = Failover.of(ChatClient.create(openAi), ChatClient.create(anthropic));
 Ideas ideas = clients.call(chat -> chat.prompt("Three ideas, please").call().entity(Ideas.class));
 ```
+
+There are two things with similar names: `FailoverChatModel` *is* a `ChatModel` and goes wherever one goes. `Failover<T>` is
+the core, works with any `T`, and has the method `call`.
 
 ## LangChain4j
 
@@ -72,7 +77,31 @@ StreamingChatModel streaming = FailoverStreamingChatModel.of(openAiStreaming, an
   model fails.
 - The experimental variant of `StreamingChatModel` that returns a `Publisher` is not supported.
 - `chatAsync` works for every model, even if it has no asynchronous API itself.
+- `withCheck(...)` rejects an answer and tells the next model why, as with Spring AI. Not for streams.
 - LangChain4j drops the response headers, so a `Retry-After` header is lost. A time in the text of the error is found.
+
+**Structured output.** `AiServices` parse the JSON *behind* the model, so a `ChatModel` cannot notice that something is missing.
+Use one assistant per model as a route instead:
+
+```java
+interface Assistant {
+    @UserMessage("Three ideas for {{topic}}. {{hint}}")
+    Ideas ideas(@V("topic") String topic, @V("hint") String hint);
+}
+
+Failover<Assistant> assistants = Failover.<Assistant>builder()
+        .route("gpt", AiServices.create(Assistant.class, openAi))
+        .route("claude", AiServices.create(Assistant.class, anthropic))
+        .build();
+
+Ideas ideas = assistants.call((assistant, attempt) -> {
+    Ideas answer = assistant.ideas("a flower shop", attempt.feedback().map(why -> "Not like this: " + why).orElse(""));
+    UnusableAnswerException.throwIf(answer.ideas().size() != 3, "expected 3 ideas, got " + answer.ideas().size());
+    return answer;
+});
+```
+
+If your assistant has tools with side effects, a second attempt runs them again.
 
 ## OpenRouter4J
 

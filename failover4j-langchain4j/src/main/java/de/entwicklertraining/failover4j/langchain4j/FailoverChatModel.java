@@ -1,16 +1,22 @@
 package de.entwicklertraining.failover4j.langchain4j;
 
+import de.entwicklertraining.failover4j.Attempt;
 import de.entwicklertraining.failover4j.Failover;
 import de.entwicklertraining.failover4j.UnusableAnswerException;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.Capability;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.ChatRequestOptions;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
@@ -45,8 +51,8 @@ public final class FailoverChatModel implements ChatModel {
     }
 
     /**
-     * Looks at every response. Throw an {@link UnusableAnswerException} to reject it and ask the next model. Empty and
-     * refused answers are rejected anyway.
+     * Looks at every response. Throw an {@link UnusableAnswerException} to reject it and ask the next model, which is
+     * told the message, so say what you expected and what you got. Empty and refused answers are rejected anyway.
      */
     public FailoverChatModel withCheck(Consumer<ChatResponse> check) {
         return new FailoverChatModel(models, this.check.andThen(check));
@@ -59,7 +65,8 @@ public final class FailoverChatModel implements ChatModel {
 
     @Override
     public ChatResponse chat(ChatRequest request, ChatRequestOptions options) {
-        return models.call((model, attempt) -> ask(model, request, options, attempt));
+        AtomicReference<String> rejection = new AtomicReference<>();
+        return models.call((model, attempt) -> ask(model, request, options, attempt, rejection));
     }
 
     @Override
@@ -70,7 +77,8 @@ public final class FailoverChatModel implements ChatModel {
     /** Works for every model, even if it has no asynchronous API itself. */
     @Override
     public CompletableFuture<ChatResponse> chatAsync(ChatRequest request, ChatRequestOptions options) {
-        return models.callAsync((model, attempt) -> ask(model, request, options, attempt));
+        AtomicReference<String> rejection = new AtomicReference<>();
+        return models.callAsync((model, attempt) -> ask(model, request, options, attempt, rejection));
     }
 
     @Override
@@ -79,12 +87,26 @@ public final class FailoverChatModel implements ChatModel {
     }
 
     private ChatResponse ask(ChatModel model, ChatRequest request, ChatRequestOptions options,
-                             de.entwicklertraining.failover4j.Attempt attempt) {
-        ChatResponse response = model.chat(Routes.withModelOf(model.defaultRequestParameters(), request), options);
+                             Attempt attempt, AtomicReference<String> rejection) {
+        ChatRequest adapted = Routes.withModelOf(model.defaultRequestParameters(), withFeedback(request, rejection.get()));
+        ChatResponse response = model.chat(adapted, options);
         Routes.requireContent(response);
-        check.accept(response);
+        try {
+            check.accept(response);
+        } catch (UnusableAnswerException e) {
+            rejection.set(e.getMessage());
+            throw e;
+        }
         Routes.reportTokens(response, attempt);
         return response;
+    }
+
+    /** So that the next model does not have to guess. */
+    private static ChatRequest withFeedback(ChatRequest request, String rejection) {
+        if (rejection == null) return request;
+        List<ChatMessage> messages = new ArrayList<>(request.messages());
+        messages.add(UserMessage.from("A previous answer to this was rejected: " + rejection + ". Please answer again."));
+        return ChatRequest.builder().messages(messages).parameters(request.parameters()).build();
     }
 
     /** Only what every model can do. Otherwise a feature would vanish exactly when the first model fails. */
