@@ -11,7 +11,7 @@ Everything Failover4J does follows from one question: who caused the problem?
 
 | `FailureKind` | Typical signs | Reaction | Route left out |
 |---|---|---|---|
-| `RATE_LIMITED` | `429` | `RETRY` | cooldown, or exactly as long as the provider says |
+| `RATE_LIMITED` | `429`, OpenRouter's `402` with `in_flight_budget_exhausted` (too many requests at once for your credit) | `RETRY` | cooldown, or exactly as long as the provider says |
 | `UNAVAILABLE` | `5xx`, `529`, `409`, `424`, connection refused, reset or unknown host | `RETRY` | cooldown |
 | `TIMEOUT` | no answer in time, `408`, `504` | `NEXT_ROUTE` | cooldown |
 | `TOO_SLOW` | median of the last five answers below your limit | (the answer was still good) | cooldown |

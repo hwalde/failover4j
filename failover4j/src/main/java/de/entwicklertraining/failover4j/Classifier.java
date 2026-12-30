@@ -76,6 +76,12 @@ final class Classifier {
      */
     private static final String REJECTED_BEHIND_THE_GATEWAY = "provider returned error";
 
+    /**
+     * OpenRouter's 402 for "too much of your credit is tied up in running requests". The credit is not gone, the
+     * answer says how long to wait. Its other 402s mean that you have to pay.
+     */
+    private static final String BUDGET_IN_FLIGHT = "in_flight_budget";
+
     private static final Pattern MADE_UP = Pattern.compile("^(?:Unknown (?:or missing )?tool|Failed to parse)");
 
     private static final Pattern NOT_CONNECTED = any("connect timed out", "connection timed out", "connect timeout");
@@ -153,6 +159,7 @@ final class Classifier {
 
     private static FailureKind byStatus(int status, String text) {
         if (status < 500) {
+            if (status == 402 && text.contains(BUDGET_IN_FLIGHT)) return FailureKind.RATE_LIMITED;
             if (isLockedOut(text)) return FailureKind.ACCOUNT;
             if (status != 429 && CONTEXT.matcher(text).find()) return FailureKind.CONTEXT_TOO_LONG;
             if (status != 429 && NOT_SUPPORTED.matcher(text).find()) return FailureKind.NOT_SUPPORTED;

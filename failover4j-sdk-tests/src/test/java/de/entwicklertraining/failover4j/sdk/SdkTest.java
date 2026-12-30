@@ -16,6 +16,7 @@ import de.entwicklertraining.cancellation.CancellationTokenSource;
 import de.entwicklertraining.failover4j.Failover;
 import de.entwicklertraining.failover4j.Failure;
 import de.entwicklertraining.failover4j.FailureKind;
+import de.entwicklertraining.api.base.streaming.StreamingResponseHandler;
 import de.entwicklertraining.openrouter4j.OpenRouterClient;
 import de.entwicklertraining.openrouter4j.chat.completion.OpenRouterChatCompletionResponse;
 import org.json.JSONObject;
@@ -147,6 +148,47 @@ class SdkTest {
         assertThatThrownBy(streamed::throwOnError)
                 .isInstanceOf(ApiClient.ApiResponseUnusableException.class)
                 .satisfies(e -> assertThat(Failure.of(e).kind()).as("%s", e).isEqualTo(expected));
+    }
+
+    /** Two kinds of 402: the credit is only tied up in running requests, or it does not suffice. */
+    @ParameterizedTest
+    @CsvSource({"in_flight_budget_exhausted, openrouter_in_flight_budget, RATE_LIMITED",
+            "weight_exceeds_budget, openrouter_credits, ACCOUNT", "key_limit, openrouter_key_limit, ACCOUNT"})
+    void tellsTheTwoKindsOf402Apart(String reason, String source, FailureKind expected) {
+        status = 402;
+        body = "{\"error\":{\"code\":402,\"message\":\"This request requires more credits.\",\"metadata\":{\"reason\":\""
+                + reason + "\",\"limit_source\":\"" + source + "\"}}}";
+        for (String sdk : List.of("openrouter4j", "openai-java")) {
+            assertThatThrownBy(() -> sdks().get(sdk).call()).satisfies(e -> {
+                Failure failure = Failure.of(e);
+                assertThat(failure.kind()).as("%s: %s", sdk, e).isEqualTo(expected);
+                assertThat(failure.retryAfter()).isEqualTo(Duration.ofSeconds(7));
+            });
+        }
+    }
+
+    /** docs/integrations.md tells people to rethrow what onError got. If this fails, that advice is outdated. */
+    @Test
+    void openRouter4JReportsAnInterruptedStreamOnlyToTheHandler() {
+        status = 200;
+        body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"}}]}\n\n";   // and no [DONE]
+        List<Throwable> errors = new ArrayList<>();
+        openRouter().chat().completion().model("m").addMessage("user", "hi").stream(new StreamingResponseHandler<String>() {
+            @Override
+            public void onData(String data) {
+            }
+
+            @Override
+            public void onComplete() {
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                errors.add(error);
+            }
+        }).execute();
+        assertThat(errors).singleElement()
+                .satisfies(e -> assertThat(Failure.of(e).kind()).as("%s", e).isEqualTo(FailureKind.UNAVAILABLE));
     }
 
     @RepeatedTest(5)

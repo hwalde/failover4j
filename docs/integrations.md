@@ -122,8 +122,8 @@ String answer = models.call(model -> client.chat().completion()
 
 To stop a call from outside, with a `CancellationToken` for example, see [the recipe](recipes.md#cancelled-from-outside).
 
-When streaming with OpenRouter4J 1.x, an interrupted stream may only show up in `onError` of your handler while the call
-itself returns normally. Rethrow it at the end of the lambda.
+When you stream, an interrupted stream only shows up in `onError` of your handler, while `execute()` returns normally. Keep
+the error and rethrow it at the end of the lambda. Tested with OpenRouter4J 2.1.0.
 
 ## Official SDKs
 
