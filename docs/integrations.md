@@ -9,7 +9,7 @@ Most SDKs repeat failed calls on their own, and repetitions multiply: 4 attempts
 |---|---|---|
 | Spring AI 2.1, OpenAI | 3 retries | `spring.ai.openai.chat.max-retries: 0` or `OpenAiChatOptions.builder().maxRetries(0)` |
 | Spring AI 2.1, Anthropic | 2 retries | `spring.ai.anthropic.max-retries: 0` or `AnthropicChatOptions.builder().maxRetries(0)` |
-| LangChain4j 1.25 | 2 retries | `.maxRetries(0)` on the model |
+| LangChain4j 1.26 | 2 retries | `.maxRetries(0)` on the model |
 | openai-java, anthropic-java | 2 retries | `.maxRetries(0)` on the client |
 | google-genai | 5 attempts | `HttpRetryOptions.builder().attempts(1)` |
 | AWS SDK (Bedrock) | 3 attempts | `overrideConfiguration(c -> c.retryStrategy(r -> r.maxAttempts(1)))` |
@@ -122,12 +122,13 @@ String answer = models.call(model -> client.chat().completion()
 
 To stop a call from outside, with a `CancellationToken` for example, see [the recipe](recipes.md#cancelled-from-outside).
 
-**When you stream**, errors before the first token are thrown by `execute()`, as always. Errors after that are not, so ask
-for them at the end of the lambda (tested with OpenRouter4J 2.1.0):
+**When you stream**, `execute()` throws if OpenRouter answers with an error status. Once the stream is open it no longer
+does, not even before the first token. So ask for errors at the end of the lambda (tested with OpenRouter4J 2.1.0):
 
 - **The connection breaks off.** Only `onError` of your handler hears of it. Keep the error and rethrow it.
 - **OpenRouter sends an error inside the stream**, for example because the provider went away. With tools,
-  `execute().throwOnError()` throws it. In a chat without tools it can get lost, and the answer just ends early. With `messages()` and
+  `execute().throwOnError()` throws it. In a chat without tools it can get lost: the answer just ends early
+  or is empty. Reject at least the empty one with `UnusableAnswerException.throwIf(...)`. With `messages()` and
   `responses()` it arrives in `onData` as JSON with an `error`.
 
 ## Official SDKs

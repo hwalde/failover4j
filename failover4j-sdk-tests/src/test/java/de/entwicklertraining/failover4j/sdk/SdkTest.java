@@ -30,6 +30,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
@@ -173,25 +174,26 @@ class SdkTest {
     @Test
     void openRouter4JReportsABrokenStreamOnlyToTheHandler() {
         var heard = new Heard();
-        stream("", false, heard);   // no [DONE]
+        stream("Hel", "", false, heard);   // no [DONE]
         assertThat(heard.errors).singleElement()
                 .satisfies(e -> assertThat(Failure.of(e).kind()).as("%s", e).isEqualTo(FailureKind.UNAVAILABLE));
     }
 
-    @Test
-    void openRouter4JReportsAnErrorInsideTheStreamOnlyWithTools() {
+    @ParameterizedTest
+    @ValueSource(strings = {"Hel", ""})   // the error can come before the first token, too
+    void openRouter4JReportsAnErrorInsideTheStreamOnlyWithTools(String before) {
         String error = "data: {\"error\":{\"code\":429,\"message\":\"Rate limit exceeded\"},"
                 + "\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":\"error\"}]}\n\ndata: [DONE]\n\n";
         var heard = new Heard();
-        assertThatThrownBy(() -> stream(error, true, heard).throwOnError())
+        assertThatThrownBy(() -> stream(before, error, true, heard).throwOnError())
                 .satisfies(e -> assertThat(Failure.of(e).kind()).as("%s", e).isEqualTo(FailureKind.RATE_LIMITED));
-        assertThat(stream(error, false, heard).hasError()).isFalse();
+        assertThat(stream(before, error, false, heard).hasError()).isFalse();
         assertThat(heard.errors).isEmpty();
     }
 
-    private static OpenRouterChatCompletionResponse stream(String rest, boolean tools, Heard heard) {
+    private static OpenRouterChatCompletionResponse stream(String token, String rest, boolean tools, Heard heard) {
         status = 200;
-        body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"}}]}\n\n" + rest;
+        body = (token.isEmpty() ? "" : "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" + token + "\"}}]}\n\n") + rest;
         var request = openRouter().chat().completion().model("m").addMessage("user", "hi");
         if (tools) {
             request.addTool(OpenRouterToolDefinition.builder("clock").description("Says the time")
