@@ -16,7 +16,9 @@ its own, each of them has to find out for itself.
 |---|---|---|
 | `route(name, target)` | | A way to an answer. The order is your order of preference. |
 | `account(name)` *(per route)* | none | Routes with the same account are left out together if the key or the credit is the problem. |
-| `attemptTimeout(d)` | 2 min | Limit for a single attempt, also per route. For streams: until the first token. |
+| `requestsPerMinute(n)`, `tokensPerMinute(n)` *(per route)* | none | [Limits of your own](recipes.md#very-many-calls-count-yourself), so that the provider never has to say no. |
+| `attemptTimeout(d)` | 2 min, at most half of `totalTimeout` | Limit for a single attempt, also per route. For streams: until the first token. |
+| `silenceTimeout(d)` | none | For streams: how long the model may fall silent after the first token. |
 | `totalTimeout(d)` | 5 min | Limit for all attempts and waits together. For streams: until the first token. |
 | `retries(n)` | 2 | How often the same route is asked again if waiting may help. |
 | `cooldown(first, max)` | 1 min, 15 min | How long a failing route is left out. Doubles with every relapse. |
@@ -25,9 +27,10 @@ its own, each of them has to find out for itself.
 | `minTokensPerSecond(n)` | off | Leaves out a route whose last five answers were slower (median). |
 | `on(kind, reaction)` | see [failures](failures.md) | Changes the reaction to a kind of failure. |
 | `classify(type, kind)`, `classify(rule)` | none | Your own rules for exceptions. |
-| `onAlert(listener)` | logs only | A human has to act. Once per incident, on a thread of its own. |
+| `onAlert(listener)` | logs only | A human has to act, or nobody answers at all. Once per incident, on a thread of its own. |
 | `onEvent(listener)` | none | Everything that happens, on the calling thread. |
 | `blockStore(store)` | in memory | Shares blocks between instances of your application. |
+| `usageStore(store)` | in memory | Shares the counters for limits of your own. |
 | `propagateContext(wrapper)` | Micrometer, if present | Carries thread-bound context over to the virtual threads. |
 | `runInCallerThread()` | off | No threads of its own. Then nothing can stop a hanging call. |
 
@@ -47,7 +50,12 @@ until the first token counts.
 Your lambda runs on a virtual thread. There an interrupt ends a hanging HTTP call whichever client you use, even if it blocks
 on an old-fashioned socket, and closes the connection.
 
-Thread-bound context does not follow automatically. If Micrometer's `context-propagation` is on the classpath, everything
+**Before Java 24** a virtual thread that blocks inside of `synchronized` occupies a processor core. If a client of yours does that
+and hangs, Failover4J runs the other calls on ordinary threads, so that a healthy provider is not taken for a dead one. That goes well
+for up to 500 hanging calls at a time. The
+SDKs of OpenAI, Anthropic, Google and AWS do not have that problem.
+
+Thread-bound context does not follow automatically. That includes transactions and the security context of Spring. If Micrometer's `context-propagation` is on the classpath, everything
 registered there does, and that includes traces. For a logging MDC:
 
 ```java
@@ -67,7 +75,7 @@ registered there does, and that includes traces. For a logging MDC:
 
 Failover4J logs to `System.Logger` with the name `de.entwicklertraining.failover4j`: a blocked route as `WARNING` (once, not
 once per call), a route
-that needs a human as `ERROR`, a recovery as `INFO`. Spring Boot shows that without further ado. With plain SLF4J add
+that needs a human as `ERROR`, a recovery and every rejected answer with its reason as `INFO`. Spring Boot shows that without further ado. With plain SLF4J add
 `org.slf4j:slf4j-jdk-platform-logging`.
 
 The messages contain the error text of the provider, shortened to 300 characters. Your prompts are not logged, but some

@@ -24,8 +24,8 @@ call, [`Classifier`](../failover4j/src/main/java/de/entwicklertraining/failover4
 
 **A route is any object, and the call is a lambda.** Earlier versions had a provider interface with an input and an output
 type. Every use case needed a class for every provider, and every use case had its own memory of who was down. Now there is
-a single instance for the whole application. The price: Failover4J does not know your request, so it cannot count tokens
-in advance or translate parameters.
+a single instance for the whole application. The price: Failover4J does not know your request, so you have to tell it
+how many tokens you expect, and it cannot translate parameters.
 
 **Exceptions are read, not registered.** You do not have to tell the library which exception means what. The price is
 reflection and a list of phrases that has to be maintained. If a provider changes its wording, the status still decides,
@@ -34,7 +34,12 @@ which is right most of the time.
 **Two limits instead of one.** A limit per attempt without a total one means your user waits for the sum. A total one without
 a limit per attempt means the first provider uses it up alone.
 
-**An attempt that ran out of the total time does not count against the route.** It never had a fair chance.
+**An attempt that only got the rest of the total time does not count against the route.** It never had a fair chance.
+
+**One failure is not an outage.** Under load one call in a thousand fails for no particular reason. If others got
+their answer from the same route in the meantime, it stays available, and only the unlucky call moves on. With five failures in the last
+twenty calls it is no accident any more (two, if your account or the model is the problem). If the provider names a time to
+wait, that counts at once.
 
 **The original exception for your own mistakes.** Your `catch (BadRequestException e)` keeps working. Because your code ran
 on another thread, the place of the call is attached as a suppressed exception.
@@ -43,7 +48,9 @@ on another thread, the place of the call is attached as a suppressed exception.
 
 ## What it deliberately does not do
 
-- **Client-side rate limiting.** Use Resilience4j or Bucket4j inside the lambda.
+- **Limits per second, or fair shares for your customers.** It counts requests and tokens per minute and route, that is all.
+  For more use Resilience4j or Bucket4j inside the lambda.
+- **Catching `Error`s.** An `OutOfMemoryError` or a `NoClassDefFoundError` is not a provider's failure, it reaches you directly.
 - **Load balancing and routing by price or difficulty.** The order is yours. `withRoutes` changes it per task.
 - **Continuing an answer in the middle of a stream.** Two models do not write one sentence.
 - **Translating prompts between providers.** The adapters move options, that is all.

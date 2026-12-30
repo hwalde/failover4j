@@ -191,6 +191,7 @@ class DocumentationTest {
                         case FailoverEvent.Failed e -> metrics.add(e.route() + e.failure().kind().name());
                         case FailoverEvent.Blocked e -> metrics.add(e.route());
                         case FailoverEvent.Recovered e -> { }
+                        case FailoverEvent.NobodyAnswered e -> metrics.add("nobody");
                     }
                 })
                 .build();

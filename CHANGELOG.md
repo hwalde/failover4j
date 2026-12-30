@@ -12,7 +12,9 @@ First version.
 - `Failover`: asks the next route when one fails, and decides by the reason whether to repeat, switch or stop.
 - Recognises the errors of OpenAI, Anthropic, Google, Mistral, DeepSeek, OpenRouter, Azure and Bedrock, whichever client
   delivers them.
-- Limits per attempt and in total, cooldowns, accounts shared by several routes, alerts, events, status.
+- Limits of your own per route, `requestsPerMinute` and `tokensPerMinute`: reserve, call, settle.
+- An alert and an event if nobody answers at all.
+- Limits per attempt and in total, for silence in the middle of a stream, cooldowns, accounts shared by several routes, alerts, events, status.
 - Streaming with `Attempt.commit()`, feedback for the next model with `Attempt.feedback()`.
 - `failover4j-spring-ai`: `FailoverChatModel`, blocking and streaming.
 - `failover4j-langchain4j`: `FailoverChatModel` and `FailoverStreamingChatModel`.

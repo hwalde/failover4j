@@ -3,6 +3,7 @@ package de.entwicklertraining.failover4j.langchain4j;
 import de.entwicklertraining.failover4j.Attempt;
 import de.entwicklertraining.failover4j.Failover;
 import de.entwicklertraining.failover4j.UnusableAnswerException;
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.Capability;
@@ -65,8 +66,8 @@ public final class FailoverChatModel implements ChatModel {
 
     @Override
     public ChatResponse chat(ChatRequest request, ChatRequestOptions options) {
-        AtomicReference<String> rejection = new AtomicReference<>();
-        return models.call((model, attempt) -> ask(model, request, options, attempt, rejection));
+        AtomicReference<Rejected> rejected = new AtomicReference<>();
+        return models.call((model, attempt) -> ask(model, request, options, attempt, rejected));
     }
 
     @Override
@@ -77,8 +78,8 @@ public final class FailoverChatModel implements ChatModel {
     /** Works for every model, even if it has no asynchronous API itself. */
     @Override
     public CompletableFuture<ChatResponse> chatAsync(ChatRequest request, ChatRequestOptions options) {
-        AtomicReference<String> rejection = new AtomicReference<>();
-        return models.callAsync((model, attempt) -> ask(model, request, options, attempt, rejection));
+        AtomicReference<Rejected> rejected = new AtomicReference<>();
+        return models.callAsync((model, attempt) -> ask(model, request, options, attempt, rejected));
     }
 
     @Override
@@ -87,25 +88,30 @@ public final class FailoverChatModel implements ChatModel {
     }
 
     private ChatResponse ask(ChatModel model, ChatRequest request, ChatRequestOptions options,
-                             Attempt attempt, AtomicReference<String> rejection) {
-        ChatRequest adapted = Routes.withModelOf(model.defaultRequestParameters(), withFeedback(request, rejection.get()));
+                             Attempt attempt, AtomicReference<Rejected> rejected) {
+        ChatRequest adapted = Routes.withModelOf(model.defaultRequestParameters(), withFeedback(request, rejected.get()));
+        attempt.reserveTokens(Routes.estimate(adapted));
         ChatResponse response = model.chat(adapted, options);
+        Routes.reportTokens(response, attempt);
         Routes.requireContent(response);
         try {
             check.accept(response);
         } catch (UnusableAnswerException e) {
-            rejection.set(e.getMessage());
+            rejected.set(new Rejected(response.aiMessage().text(), e.getMessage()));
             throw e;
         }
-        Routes.reportTokens(response, attempt);
         return response;
     }
 
-    /** So that the next model does not have to guess. */
-    private static ChatRequest withFeedback(ChatRequest request, String rejection) {
-        if (rejection == null) return request;
+    private record Rejected(String answer, String reason) {
+    }
+
+    /** The next model gets to see the answer and the objection, so that it does not have to guess. */
+    private static ChatRequest withFeedback(ChatRequest request, Rejected rejected) {
+        if (rejected == null) return request;
         List<ChatMessage> messages = new ArrayList<>(request.messages());
-        messages.add(UserMessage.from("A previous answer to this was rejected: " + rejection + ". Please answer again."));
+        if (rejected.answer() != null && !rejected.answer().isBlank()) messages.add(AiMessage.from(rejected.answer()));
+        messages.add(UserMessage.from("That answer was rejected: " + rejected.reason() + ". Please answer again."));
         return ChatRequest.builder().messages(messages).parameters(request.parameters()).build();
     }
 

@@ -60,15 +60,33 @@ If nobody can answer right now but waiting may help, the call keeps trying for t
 wait for things that waiting cannot repair, such as your own bad request. Every waiting call occupies its caller, so use
 virtual threads or a small pool.
 
-If you make very many calls, limit them yourself before the provider does. Failover4J leaves that to libraries that are
-good at it, inside the lambda:
+## Very many calls: count yourself
+
+Every `429` costs you a round trip, and some providers count the rejected requests, too. So stay below the limit on your own:
 
 ```java
-llm.call(model -> rateLimiter.executeCallable(() -> ask(model, prompt)));    // Resilience4j
+Failover<String> llm = Failover.<String>builder()
+        .route("claude", claude, o -> o.requestsPerMinute(45).tokensPerMinute(40_000))    // a little below the real limit
+        .route("gpt", gpt)
+        .build();
+
+llm.call((model, attempt) -> {
+    attempt.reserveTokens(prompt.length() / 3 + 500);     // 1. reserve: a rough estimate of question and answer
+    var answer = ask(model, prompt);                      // 2. call
+    attempt.usedTokens(answer.usage().totalTokens());     // 3. settle: now you know the real number
+    return answer.text();
+});
 ```
 
-A `RequestNotPermitted` from Resilience4j is something you want to have classified:
-`.classify(RequestNotPermitted.class, FailureKind.RATE_LIMITED)`.
+If something does not fit into this minute, the next route is asked. If there is none, the call waits for the next minute, as
+long as `totalTimeout` allows. The provider is not blocked for it. The adapters for Spring AI and LangChain4j do the three
+steps for you, `tokensPerMinute` is all you need. Without `reserveTokens` only the requests are limited in advance.
+
+The counters start again with every full minute. Many providers let their limit refill continuously instead, that is one
+more reason to stay a little below it.
+
+If you use a rate limiter of your own inside the lambda, tell Failover4J that the provider is not to blame:
+`.classify(RequestNotPermitted.class, FailureKind.UNKNOWN)`.
 
 ## Keep Resilience4j, take only the diagnosis
 
@@ -99,8 +117,8 @@ blocked for it. `attempt.commit()` without an argument does the same without tha
 `commit` throws a `CancellationException` if the attempt has been given up in the meantime. Let it pass, it stops the
 late stream before its tokens get mixed up with the new answer.
 
-After the first token the time limits no longer apply. Against a stream that falls silent in the middle of a sentence, set a
-read timeout in your client.
+After the first token the time limits no longer apply. Against a stream that falls silent in the middle of a sentence there is
+`.silenceTimeout(Duration.ofSeconds(30))`. It needs a `commit` for every piece, as above.
 
 ## Leave out slow providers
 
@@ -127,6 +145,7 @@ for reasoning models.
                 "kind", e.failure().kind().name()).increment();
         case FailoverEvent.Blocked e -> registry.counter("llm.blocked", "route", e.route()).increment();
         case FailoverEvent.Recovered e -> { }
+        case FailoverEvent.NobodyAnswered e -> registry.counter("llm.unanswered").increment();
     }
 })
 ```
@@ -150,6 +169,21 @@ does it with a table and is tested, copy it. A broken store never takes your cal
 Failover4J reads and then writes, without a lock. If a call fails in the very moment in which you block a route by hand, the
 call may win, so look at `status()` afterwards.
 An instance that has sent an alert reports the next incident once it has had an answer from that route in between.
+
+Give your store a short timeout of its own. A good call looks into it once per route and once per account, and nothing can
+stop it there.
+
+The limits of a provider apply to all your instances together. So if you use `requestsPerMinute` or `tokensPerMinute`, count
+in a shared place. With Redis (Jedis):
+
+```java
+.usageStore((key, minute, amount) -> {
+    String counter = "llm:" + key + ":" + minute.getEpochSecond();
+    long sum = jedis.incrBy(counter, amount);
+    jedis.expire(counter, 300);
+    return sum;
+})
+```
 
 ## Test your failover before you need it
 

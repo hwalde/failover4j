@@ -31,6 +31,7 @@ public record Block(FailureKind kind, String reason, Instant since, Instant unti
     }
 
     public boolean isActive(Instant now) {
-        return now.isBefore(until);
+        // If it began in the future, somebody has set the clock back, and nobody knows how long it would last.
+        return now.isBefore(until) && !now.isBefore(since.minusSeconds(60));
     }
 }

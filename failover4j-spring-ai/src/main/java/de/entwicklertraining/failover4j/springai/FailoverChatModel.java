@@ -6,6 +6,7 @@ import de.entwicklertraining.failover4j.UnusableAnswerException;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -90,17 +91,19 @@ public final class FailoverChatModel implements ChatModel {
 
     @Override
     public ChatResponse call(Prompt prompt) {
-        AtomicReference<String> rejection = new AtomicReference<>();
+        AtomicReference<Rejected> rejected = new AtomicReference<>();
         return models.call((model, attempt) -> {
-            ChatResponse response = model.call(adapt(withFeedback(prompt, rejection.get()), model));
+            Prompt request = adapt(withFeedback(prompt, rejected.get()), model);
+            attempt.reserveTokens(estimate(request));
+            ChatResponse response = model.call(request);
+            reportTokens(response, attempt);
             requireContent(response);
             try {
                 check.accept(response);
             } catch (UnusableAnswerException e) {
-                rejection.set(e.getMessage());
+                rejected.set(new Rejected(response.getResult().getOutput(), e.getMessage()));
                 throw e;
             }
-            reportTokens(response, attempt);
             return named(response, attempt);
         });
     }
@@ -109,7 +112,9 @@ public final class FailoverChatModel implements ChatModel {
     public Flux<ChatResponse> stream(Prompt prompt) {
         return Flux.deferContextual(context -> Flux.create(sink -> {
             CompletableFuture<Boolean> answer = models.callAsync((model, attempt) -> {
-                new Relay(sink, attempt).run(model.stream(adapt(prompt, model)), context);
+                Prompt request = adapt(prompt, model);
+                attempt.reserveTokens(estimate(request));
+                new Relay(sink, attempt).run(model.stream(request), context);
                 return true;
             });
             sink.onDispose(() -> answer.cancel(true));
@@ -133,12 +138,24 @@ public final class FailoverChatModel implements ChatModel {
 
     // ---- request ----
 
-    /** So that the next model does not have to guess. */
-    private static Prompt withFeedback(Prompt prompt, String rejection) {
-        if (rejection == null) return prompt;
+    private record Rejected(AssistantMessage answer, String reason) {
+    }
+
+    /** The next model gets to see the answer and the objection, so that it does not have to guess. */
+    private static Prompt withFeedback(Prompt prompt, Rejected rejected) {
+        if (rejected == null) return prompt;
         List<Message> messages = new ArrayList<>(prompt.getInstructions());
-        messages.add(new UserMessage("A previous answer to this was rejected: " + rejection + ". Please answer again."));
+        String answer = rejected.answer().getText();   // the text only: no tool calls without results, no foreign metadata
+        if (answer != null && !answer.isBlank()) messages.add(new AssistantMessage(answer));
+        messages.add(new UserMessage("That answer was rejected: " + rejected.reason() + ". Please answer again."));
         return prompt.mutate().messages(messages).build();
+    }
+
+    /** Rough on purpose. The real number corrects it afterwards. */
+    private static long estimate(Prompt prompt) {
+        ChatOptions options = prompt.getOptions();
+        Integer answer = options == null ? null : options.getMaxTokens();
+        return prompt.getContents().length() / 3 + (answer == null ? 500 : Math.min(answer, 2_000));
     }
 
     /** Every provider has its own options class. Hands each of them the options it understands. */
@@ -207,9 +224,10 @@ public final class FailoverChatModel implements ChatModel {
     }
 
     private static void reportTokens(ChatResponse response, Attempt attempt) {
-        if (response.getMetadata().getUsage() != null && response.getMetadata().getUsage().getCompletionTokens() != null) {
-            attempt.outputTokens(response.getMetadata().getUsage().getCompletionTokens());
-        }
+        Usage usage = response == null ? null : response.getMetadata().getUsage();
+        if (usage == null) return;
+        if (usage.getCompletionTokens() != null) attempt.outputTokens(usage.getCompletionTokens());
+        if (usage.getTotalTokens() != null && usage.getTotalTokens() > 0) attempt.usedTokens(usage.getTotalTokens());
     }
 
     private static String nameOf(ChatModel model) {
@@ -246,12 +264,11 @@ public final class FailoverChatModel implements ChatModel {
                 held.add(chunk);
                 return;
             }
-            if (!begun) {
-                attempt.commit();
+            attempt.commit(() -> {
+                if (!begun) held.forEach(sink::next);
                 begun = true;
-                held.forEach(sink::next);
-            }
-            sink.next(chunk);
+                sink.next(chunk);
+            });
         }
 
         private static boolean isBeginning(ChatResponse chunk) {

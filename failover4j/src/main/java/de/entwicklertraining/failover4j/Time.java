@@ -13,12 +13,20 @@ interface Time {
         }
 
         @Override
+        public Duration ticks() {
+            return Duration.ofNanos(System.nanoTime());
+        }
+
+        @Override
         public void sleep(Duration duration) throws InterruptedException {
             Thread.sleep(duration);
         }
     };
 
     Instant now();
+
+    /** For measuring. Unlike {@link #now()} it does not jump if somebody sets the clock. */
+    Duration ticks();
 
     void sleep(Duration duration) throws InterruptedException;
 }

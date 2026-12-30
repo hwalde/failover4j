@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.util.List;
 import java.io.IOException;
 import java.net.ConnectException;
 import java.net.InetSocketAddress;
@@ -248,6 +249,21 @@ class FailureTest {
     void keysInHeadersAndJsonAreMasked() {
         for (String text : new String[]{"GET /v1?x=1&api_key=abcdef123456", "x-api-key: abcdef123456", "{\"api_key\":\"abcdef123456\"}"}) {
             assertThat(Failure.of(new RuntimeException(text)).message()).doesNotContain("abcdef123456").contains("***");
+        }
+    }
+
+    @Test
+    void anUnwelcomeQuestionIsNotAnAccountProblem() {
+        for (String text : List.of("Your request violates our usage policies", "Rejected by our safety system",
+                "This content is against our acceptable use policy",
+                "Your prompt was flagged as violating our usage policy. Repeated violations may result in your account being suspended.")) {
+            for (int status : new int[]{400, 403}) {
+                assertThat(Failure.of(new HttpFailureException(status, text, null)).kind()).as(text).isEqualTo(FailureKind.REFUSED);
+            }
+        }
+        for (String text : List.of("Your account has been suspended for a violation of our usage policy",
+                "This organization has been disabled.", "This account has been disabled and can no longer be used", "Access to the API was revoked because it violates our terms")) {
+            assertThat(Failure.of(new HttpFailureException(403, text, null)).kind()).as(text).isEqualTo(FailureKind.ACCOUNT);
         }
     }
 }

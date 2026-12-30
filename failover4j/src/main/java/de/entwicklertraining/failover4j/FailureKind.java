@@ -35,6 +35,11 @@ public enum FailureKind {
     /** The model or its content filter refused to answer. Another model may decide differently. */
     REFUSED(Reaction.NEXT_ROUTE, Blocking.NONE),
 
+    /**
+     * You have set a limit for this route, and it is used up for this minute. The provider was not even asked. See
+     * {@link Failover.RouteOptions#requestsPerMinute}.
+     */
+    OWN_LIMIT(Reaction.NEXT_ROUTE, Blocking.NONE),
     /** Status 200, but the answer is no good: empty, broken JSON, or rejected by your own check. */
     UNUSABLE(Reaction.NEXT_ROUTE, Blocking.NONE),
 

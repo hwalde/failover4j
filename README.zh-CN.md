@@ -56,7 +56,7 @@ for (var model : models) {
 | 答案没法用 | `200`，但内容为空、JSON 损坏，或没通过你自己的检查 | 告诉下一个模型哪里不对 | 否 |
 | **你的请求写错了** | `400` | **停下**，并抛出你原本的异常 | 否 |
 
-通知默认是日志里的一条 `ERROR`。用 `onAlert` 可以把它变成邮件，或者任何你会看的东西。
+通知默认是日志里的一条 `ERROR`。用 `onAlert` 可以把它变成邮件，或者任何你会看的东西。如果谁都没有回答，你也会收到通知。
 
 最后一行比看上去更重要。如果因为你自己的笔误就把某家服务商屏蔽掉，那你的其他所有用户也都用不了它了。
 
@@ -173,7 +173,7 @@ Failover<ChatModel> llm = Failover.<ChatModel>builder()
         .build();
 ```
 
-**拒收答案，并告诉下一个模型原因。** 用 `ChatModel` 适配器只需一行，原因会附加到下一次请求里：
+**拒收答案，并告诉下一个模型原因。** 用 `ChatModel` 适配器只需一行，下一个模型会看到那个答案和你的反对理由：
 
 ```java
 ChatModel model = FailoverChatModel.of(openAi, anthropic)
@@ -214,7 +214,7 @@ AllRoutesFailedException: No route answered within 3.3 s:
 所以这一版只做一件事，做得怎么样，你可以自己查：
 
 - **200 多个测试**，每次 push 都会运行，不调用任何一家服务商。凡是与时间有关的地方，用的都是模拟时钟。
-- **蜂拥而至。** 200 个调用同时打向一台会限流、卡死、崩溃、胡说八道的服务器：每个调用都拿到了答案，而你最多收到一次通知。
+- **风暴。** 每次构建都有 2,000 个调用者同时上阵，而三家服务商中有两家每秒数次在宕机、过载、沉默、锁定和胡说八道之间切换。第三家是健康的，所以一万次调用里最多只允许一次没有答案。在一台笔记本上用 10,000 个调用者测试时，近两百万次调用里只有五次。
 - **真实的 SDK，真实的失败。** openai-java、anthropic-java、google-genai、Bedrock 和 OpenRouter4J 会连上一台按指令捣乱的服务器：每个 SDK 十种失败，每一种都必须识别出来。Spring AI 和 LangChain4j 也是同等待遇，包括中途断掉的流。
 - **真实的服务商。** 有一个可选的在线测试，会把错误的密钥发给 OpenAI、DeepSeek、Mistral 和 Google，把已失效的模型名发给 OpenRouter。跑一次花费不到一美分。
 - **小到可以通读。** 从 [`Run.java`](failover4j/src/main/java/de/entwicklertraining/failover4j/Run.java) 看起，那就是那个循环。
@@ -223,7 +223,7 @@ AllRoutesFailedException: No route answered within 3.3 s:
 
 ## 你可能想问
 
-**为什么不用 Resilience4j 或 Failsafe？** 它们很好，只是对 LLM 一无所知。在它们眼里，429 就是 429。上面那张表得由你自己来写，而且每家服务商都要写一遍。如果你已经有一套用得顺手的 Resilience4j 配置，那就只拿走诊断部分：`Failure.of(exception).kind()` 可以单独使用。如果你需要客户端限流器，就把它们的放在 lambda *里面*用，配合得很好。
+**为什么不用 Resilience4j 或 Failsafe？** 它们很好，只是对 LLM 一无所知。在它们眼里，429 就是 429。上面那张表得由你自己来写，而且每家服务商都要写一遍。如果你已经有一套用得顺手的 Resilience4j 配置，那就只拿走诊断部分：`Failure.of(exception).kind()` 可以单独使用。每分钟的请求数和 token 数，Failover4J 自己就能数；需要更精细的限流，就把它们的放在 lambda *里面*用。
 
 **LangChain4j 不是自带故障转移路由吗？** 有，在社区仓库里，目前是 beta。截至 2026 年 12 月（[文档](https://github.com/langchain4j/langchain4j/blob/main/docs/docs/integrations/model-router/model-router.md)），它遇到任何错误都会让模型进入冷却，包括你自己写错的请求，而且它说不出失败的原因。如果你只用 LangChain4j，而这对你已经够了，那就用它。
 

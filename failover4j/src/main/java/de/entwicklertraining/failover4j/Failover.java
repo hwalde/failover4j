@@ -55,6 +55,20 @@ public final class Failover<R> {
 
         /** Overrides {@link Builder#attemptTimeout} for this route. */
         RouteOptions attemptTimeout(Duration timeout);
+
+        /**
+         * How often you want to ask this route per minute at most. If it is used up, the next route is asked, and if there
+         * is none, the call waits for the next minute. The provider never gets to see the request that is too much. Stay
+         * a little below the limit of your provider.
+         */
+        RouteOptions requestsPerMinute(int limit);
+
+        /**
+         * The same for tokens, question and answer together. The calls have to report an estimate before the request with
+         * {@link Attempt#reserveTokens} and the real number afterwards with {@link Attempt#usedTokens}. The adapters for
+         * Spring AI and LangChain4j do that for you.
+         */
+        RouteOptions tokensPerMinute(long limit);
     }
 
     private final Settings settings;
@@ -124,7 +138,7 @@ public final class Failover<R> {
         Objects.requireNonNull(call, "call");
         CompletableFuture<T> future = new CompletableFuture<>();
         AtomicBoolean finished = new AtomicBoolean();
-        Thread thread = Thread.ofVirtual().name("failover4j").unstarted(settings.context().apply(() -> {
+        Runnable work = settings.context().apply(() -> {
             try {
                 T value = this.<T>call(call);
                 finished.set(true);
@@ -133,7 +147,17 @@ public final class Failover<R> {
                 finished.set(true);
                 future.completeExceptionally(error);
             }
-        }));
+        });
+        Thread thread = Thread.ofVirtual().name("failover4j").unstarted(() -> {
+            Throwable broken = null;
+            try {
+                work.run();
+            } catch (Throwable error) {
+                broken = error;
+            }
+            // The work above completes the future. If it has not, the wrapper of propagateContext never ran it.
+            if (finished.compareAndSet(false, true)) future.completeExceptionally(Run.contextFailed(broken));
+        });
         future.whenComplete((value, error) -> {
             if (!finished.get()) thread.interrupt();   // cancel(), orTimeout() or completed by somebody else
         });
@@ -205,7 +229,9 @@ public final class Failover<R> {
         private final List<Consumer<FailoverEvent>> listeners = new ArrayList<>();
         private final List<Consumer<Alert>> alerts = new ArrayList<>();
         private int retries = 2;
-        private Duration attemptTimeout = Duration.ofMinutes(2);
+        private Duration attemptTimeout;
+        private Duration silenceTimeout;
+        private UsageStore usageStore = new InMemoryUsageStore();
         private Duration totalTimeout = Duration.ofMinutes(5);
         private Duration cooldown = Duration.ofMinutes(1);
         private Duration maxCooldown = Duration.ofMinutes(15);
@@ -245,7 +271,8 @@ public final class Failover<R> {
             if (isTaken(name)) throw new IllegalArgumentException("There is already a route named \"" + name + "\"");
             Route.Options chosen = new Route.Options();
             options.accept(chosen);
-            routes.add(new Route<>(name, target, chosen.account, chosen.attemptTimeout));
+            routes.add(new Route<>(name, target, chosen.account, chosen.attemptTimeout,
+                    chosen.requestsPerMinute, chosen.tokensPerMinute));
             return this;
         }
 
@@ -258,10 +285,21 @@ public final class Failover<R> {
 
         /**
          * How long a single attempt may take. After that it is interrupted and the next route is asked. When
-         * streaming, it is the time until the first token. Default: 2 minutes. Lower it if a user is waiting.
+         * streaming, it is the time until the first token. Default: 2 minutes, but at most half of the total timeout,
+         * so that there is time left for the next route. Lower it if a user is waiting.
          */
         public Builder<R> attemptTimeout(Duration timeout) {
             this.attemptTimeout = positive(timeout, "attemptTimeout");
+            return this;
+        }
+
+        /**
+         * For streams: how long the model may fall silent after the first token. After that the call ends with an
+         * {@link AttemptTimeoutException}, because nobody can take over any more. Only set this if you call
+         * {@link Attempt#commit(Attempt.Output)} for every piece, as the adapters do. Default: no limit.
+         */
+        public Builder<R> silenceTimeout(Duration timeout) {
+            this.silenceTimeout = positive(timeout, "silenceTimeout");
             return this;
         }
 
@@ -331,7 +369,10 @@ public final class Failover<R> {
             return this;
         }
 
-        /** Called once per incident if a human has to act: invalid key, no credit left, model retired. */
+        /**
+         * Called once per incident if a human has to act: invalid key, no credit left, model retired, or nobody answers
+         * at all.
+         */
         public Builder<R> onAlert(Consumer<Alert> listener) {
             alerts.add(Objects.requireNonNull(listener, "listener"));
             return this;
@@ -346,6 +387,12 @@ public final class Failover<R> {
         /** Shares the blocks between several instances of your application. Default: in memory. */
         public Builder<R> blockStore(BlockStore store) {
             this.store = Objects.requireNonNull(store, "store");
+            return this;
+        }
+
+        /** Counts requests and tokens for all instances of your application together. Default: in memory. */
+        public Builder<R> usageStore(UsageStore store) {
+            this.usageStore = Objects.requireNonNull(store, "store");
             return this;
         }
 
@@ -377,10 +424,17 @@ public final class Failover<R> {
 
         public Failover<R> build() {
             if (routes.isEmpty()) throw new IllegalStateException("Add at least one route");
-            Settings settings = new Settings(retries, attemptTimeout, totalTimeout, cooldown, maxCooldown, recheck,
+            Settings settings = new Settings(retries, attemptTimeout != null ? attemptTimeout : defaultAttemptTimeout(), totalTimeout, cooldown, maxCooldown, recheck,
                     patience, minTokensPerSecond, callerThread, context, Map.copyOf(reactions), List.copyOf(rules),
-                    store, List.copyOf(listeners), List.copyOf(alerts), time, backoff);
+                    store, List.copyOf(listeners), List.copyOf(alerts), silenceTimeout,
+                    new Usage(usageStore, time), time, backoff);
             return new Failover<>(settings, new Health(settings), routes);
+        }
+
+        private Duration defaultAttemptTimeout() {
+            Duration most = Duration.ofMinutes(2);
+            Duration share = routes.size() == 1 ? totalTimeout : totalTimeout.dividedBy(2);
+            return share.compareTo(most) < 0 ? share : most;
         }
 
         private boolean isTaken(String name) {

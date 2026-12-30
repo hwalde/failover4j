@@ -60,7 +60,8 @@ behind this library: **ask why first, then react.**
 | Answer useless | `200`, empty, broken JSON, your own check | tells the next model what was wrong | no |
 | **Your request is wrong** | `400` | **stops** and throws your original exception | no |
 
-The alert is an `ERROR` in your log. `onAlert` turns it into a mail or whatever you read.
+The alert is an `ERROR` in your log. `onAlert` turns it into a mail or whatever you read. You also get one if nobody answers
+at all.
 
 The last row matters more than it looks. If you block a provider because of your own typo, it is gone for all your other
 users, too.
@@ -184,8 +185,8 @@ Failover<ChatModel> llm = Failover.<ChatModel>builder()
         .build();
 ```
 
-**Reject an answer, and tell the next model why.** With the `ChatModel` adapters it takes one line, and the reason is
-appended to the next request:
+**Reject an answer, and tell the next model why.** With the `ChatModel` adapters it takes one line. The next
+model gets to see the answer and your objection:
 
 ```java
 ChatModel model = FailoverChatModel.of(openAi, anthropic)
@@ -232,8 +233,9 @@ cluster-wide rate limits, tokenizers, a schema for thinking budgets. I never fin
 So this one does a single job, and you can check how well:
 
 - **More than 200 tests** run on every push, without calling a single provider. Where time matters, the clock is faked.
-- **A crowd.** 200 calls at once against a server that limits, hangs, breaks and talks nonsense: all of them get their
-  answer, and you get one alert at most.
+- **A storm.** 2,000 callers at once with every build, while two of three providers change between down, overloaded, silent,
+  locked and nonsense several times a second. The third one is fine, so at most one call in 10,000 may end without an
+  answer. With 10,000 callers on a laptop it was five in almost two million.
 - **Real SDKs, really failing.** openai-java, anthropic-java, google-genai, Bedrock and OpenRouter4J run against a
   server that misbehaves on command: ten kinds of failure each, and every one has to be recognised. Spring AI and
   LangChain4j get the same treatment, including streams that break off in the middle.
@@ -248,8 +250,8 @@ It is version 0.1.0 all the same. The API may still change before 1.0, and the [
 
 **Why not Resilience4j or Failsafe?** They are good, and they know nothing about LLMs. For them a 429 is a 429. You
 would have to write the table above yourself, for every provider. If you already have a setup with Resilience4j that you
-like, take only the diagnosis: `Failure.of(exception).kind()` works on its own. If you want a client-side rate limiter, use theirs
-*inside* the lambda, that fits nicely.
+like, take only the diagnosis: `Failure.of(exception).kind()` works on its own. Requests and
+tokens per minute it can count itself, for anything finer use theirs *inside* the lambda.
 
 **LangChain4j has a failover router of its own, doesn't it?** Yes, in beta, in the community repository. As of December
 2026 ([documentation](https://github.com/langchain4j/langchain4j/blob/main/docs/docs/integrations/model-router/model-router.md)) it puts a model on cooldown after any error, including your own bad request, and it cannot tell why something

@@ -49,4 +49,15 @@ public interface Attempt {
 
     /** Reports how many tokens the model wrote. Needed for {@link Failover.Builder#minTokensPerSecond}. */
     void outputTokens(long tokens);
+
+    /**
+     * Call this before the request if the route has a limit of {@link Failover.RouteOptions#tokensPerMinute}. If the
+     * estimate does not fit into this minute any more, the next route is asked instead. Otherwise it does nothing.
+     *
+     * @param estimate question and answer together. A token is about four letters of English, or three of German
+     */
+    void reserveTokens(long estimate);
+
+    /** Call this after the answer, with the real number of tokens, question and answer. Corrects the estimate. */
+    void usedTokens(long total);
 }

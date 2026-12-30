@@ -250,6 +250,21 @@ class FailoverChatModelTest {
                 .throwIf(response.getResult().getOutput().getText().contains("openai"), "expected 3 ideas, got 2"));
         llm.call("hi");
         assertThat(provider.requests.get("openai")).doesNotContain("expected 3 ideas");
-        assertThat(provider.requests.get("anthropic")).contains("hi", "expected 3 ideas, got 2");
+        assertThat(provider.requests.get("anthropic")).contains("hi", "answer from openai", "expected 3 ideas, got 2");
+    }
+
+    @Test
+    void countsTokensByItself() {
+        FailoverChatModel llm = FailoverChatModel.of(Failover.<ChatModel>builder()
+                .route("openai", openAi, o -> o.tokensPerMinute(600)).route("anthropic", anthropic).build());
+        llm.call("hi");   // reserves about 500, then learns that it was much less
+        llm.call("hi");
+        assertThat(provider.asked).containsExactly("openai", "openai");
+        llm.failover().call((model, attempt) -> {
+            attempt.usedTokens(550);
+            return "somebody else used a lot";
+        });
+        llm.call("hi");
+        assertThat(provider.asked).last().isEqualTo("anthropic");
     }
 }

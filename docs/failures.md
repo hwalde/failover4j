@@ -19,7 +19,8 @@ Everything Failover4J does follows from one question: who caused the problem?
 | `MODEL_NOT_FOUND` | `404`, `410`, `400` with "not a valid model ID" and the like | `NEXT_ROUTE` | until fixed, plus alert |
 | `CONTEXT_TOO_LONG` | `413`, `400` with "prompt is too long", `context_length_exceeded` | `NEXT_ROUTE` | no |
 | `NOT_SUPPORTED` | "No endpoints found that support image input", "does not support tools" | `NEXT_ROUTE` | no |
-| `REFUSED` | content filter, refusal | `NEXT_ROUTE` | no |
+| `REFUSED` | content filter, refusal, `400` and `403` with a text about usage policies | `NEXT_ROUTE` | no |
+| `OWN_LIMIT` | [a limit you have set yourself](recipes.md#very-many-calls-count-yourself) is used up, the provider was not asked | `NEXT_ROUTE` | no |
 | `UNUSABLE` | empty answer, an answer that is not the JSON, number, date or enum you expected, your `UnusableAnswerException` | `NEXT_ROUTE` | no, alert after three in a row |
 | `BAD_REQUEST` | every other `4xx`, `NullPointerException` and friends in your lambda | `ABORT` | no |
 | `CANCELLED` | the thread was interrupted, the future was cancelled | `ABORT` | no |
@@ -38,11 +39,20 @@ over, a single call finds out whether the route works again. The others do not h
 by itself after you topped up your credit. You get one alert per incident, not one per call. A `403` that says
 nothing about keys or credit only affects its own route and not the others on the same account.
 
+**If nobody answers at all** you get an alert as well, once per outage. Not if the question is the problem (refused,
+too long, not supported, every answer rejected) or if only your own limits were in the way, that is no outage.
+
+### One failure is not an outage
+
+If other calls got their answer from the same route in the meantime, a single timeout or `503` does not block it. Otherwise
+one unlucky call in a thousand would take a healthy provider away from the other 999. Five failures in the last twenty calls do
+block it, or two if the key, the credit or the model is the problem. A `Retry-After` counts at once.
+
 ### A cooldown is a guess, not a verdict
 
 If your own network is down for five seconds, every provider fails and every route starts to cool down. A strict library
 would now refuse to work for a minute although everything is fine again. So before Failover4J gives up, it asks the
-cooling routes once more. It does not do that for routes where it *knows* better: those with a problem in your account,
+cooling routes once more, with every call. It does not do that for routes where it *knows* better: those with a problem in your account,
 those that named a time themselves, and those you blocked by hand.
 
 ## How it recognises them

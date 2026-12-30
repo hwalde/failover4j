@@ -48,7 +48,7 @@ public class AllRoutesFailedException extends RuntimeException {
         Map<String, Integer> lines = new LinkedHashMap<>();
         for (FailedAttempt f : failures) {
             lines.merge(f.route() + " ".repeat(width - f.route().length()) + "  "
-                    + (f.skipped() ? "(skipped, blocked) " : "") + f.failure(), 1, Integer::sum);
+                    + (!f.skipped() ? "" : f.failure().kind() == FailureKind.OWN_LIMIT ? "(not asked) " : "(skipped, blocked) ") + f.failure(), 1, Integer::sum);
         }
         String details = lines.entrySet().stream()
                 .map(line -> "\n  " + line.getKey() + (line.getValue() > 1 ? " (" + line.getValue() + " times)" : ""))
@@ -61,13 +61,14 @@ public class AllRoutesFailedException extends RuntimeException {
     private static String hint(List<FailedAttempt> failures) {
         long routes = failures.stream().map(FailedAttempt::route).distinct().count();
         List<FailureKind> kinds = failures.stream().map(f -> f.failure().kind()).distinct().toList();
-        if (routes < 2 || kinds.size() != 1) return "";
+        if (kinds.size() != 1 || routes < 2 && kinds.get(0) != FailureKind.OWN_LIMIT) return "";
         return switch (kinds.get(0)) {
             case UNUSABLE -> "\nEvery model's answer was rejected. Check your prompt, your input and your own check "
                     + "before you blame the models.";
             case UNAVAILABLE, TIMEOUT -> "\nAll providers at once is unlikely. Check your own network or proxy.";
             case CONTEXT_TOO_LONG -> "\nThe conversation is too long for every model. Shorten it, or add a model with "
                     + "a larger context window.";
+            case OWN_LIMIT -> "\nThe limits you have set yourself are used up. Raise them, wait, or add a route.";
             default -> "";
         };
     }

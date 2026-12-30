@@ -61,7 +61,8 @@ Library: **Erst fragen, warum. Dann reagieren.**
 | Antwort taugt nichts | `200`, leer, kaputtes JSON, deine eigene Prüfung | sagt dem nächsten Modell, was falsch war | nein |
 | **Deine Anfrage ist falsch** | `400` | **hört auf** und wirft deine ursprüngliche Exception | nein |
 
-Der Bescheid steht als `ERROR` in deinem Log. Mit `onAlert` wird eine Mail daraus oder was immer du liest.
+Der Bescheid steht als `ERROR` in deinem Log. Mit `onAlert` wird eine Mail daraus oder was immer du liest. Du
+bekommst ihn auch, wenn gar niemand mehr antwortet.
 
 Die letzte Zeile ist wichtiger, als sie aussieht. Sperrst du einen Anbieter wegen deines eigenen Tippfehlers, fehlt er auch
 allen anderen Benutzern.
@@ -185,8 +186,8 @@ Failover<ChatModel> llm = Failover.<ChatModel>builder()
         .build();
 ```
 
-**Eine Antwort ablehnen und dem nächsten Modell sagen, warum.** Mit den `ChatModel`-Adaptern reicht eine Zeile. Der Grund wird
-an die nächste Anfrage angehängt:
+**Eine Antwort ablehnen und dem nächsten Modell sagen, warum.** Mit den `ChatModel`-Adaptern reicht eine Zeile. Das
+nächste Modell bekommt die Antwort und deinen Einwand zu sehen:
 
 ```java
 ChatModel model = FailoverChatModel.of(openAi, anthropic)
@@ -234,8 +235,9 @@ Diese Version macht nur eine Sache, und wie gut, kannst du nachprüfen:
 
 - **Mehr als 200 Tests** laufen bei jedem Push, ohne einen einzigen Anbieter zu fragen. Wo Zeit eine Rolle spielt, läuft
   eine simulierte Uhr.
-- **Gedränge.** 200 Aufrufe gleichzeitig gegen einen Server, der begrenzt, hängt, abstürzt und Unsinn redet: Alle bekommen ihre
-  Antwort, und du bekommst höchstens einen Alarm.
+- **Ein Sturm.** 2.000 Aufrufer gleichzeitig bei jedem Build, während zwei von drei Anbietern mehrmals pro Sekunde wechseln
+  zwischen ausgefallen, überlastet, stumm, gesperrt und Unsinn. Der dritte ist gesund, also darf höchstens einer von
+  10.000 Aufrufen ohne Antwort bleiben. Mit 10.000 Aufrufern auf einem Laptop waren es fünf von fast zwei Millionen.
 - **Echte SDKs, die wirklich scheitern.** openai-java, anthropic-java, google-genai, Bedrock und OpenRouter4J laufen gegen
   einen Server, der auf Kommando Fehler liefert: je zehn Arten, und jede muss erkannt werden. Spring AI und LangChain4j werden
   genauso geprüft, samt Streams, die mittendrin abreißen.
@@ -250,8 +252,8 @@ Es bleibt trotzdem Version 0.1.0. Bis 1.0 kann sich die API noch ändern, und da
 
 **Warum nicht Resilience4j oder Failsafe?** Beide sind gut, und beide wissen nichts über LLMs. Für sie ist ein 429 ein 429. Die
 Tabelle oben müsstest du selbst schreiben, für jeden Anbieter. Hast du mit Resilience4j schon etwas, das dir gefällt, nimm nur
-die Diagnose: `Failure.of(exception).kind()` funktioniert auch allein. Wenn du auf deiner Seite Anfragen begrenzen willst, nimm sie
-*im* Lambda, das passt gut zusammen.
+die Diagnose: `Failure.of(exception).kind()` funktioniert auch allein. Anfragen und Tokens pro Minute zählt Failover4J
+selbst mit, für alles Feinere nimm sie *im* Lambda.
 
 **LangChain4j hat doch selbst einen Failover-Router?** Ja, als Beta im Community-Repository. Stand Dezember 2026
 ([Dokumentation](https://github.com/langchain4j/langchain4j/blob/main/docs/docs/integrations/model-router/model-router.md)) sperrt er ein Modell nach jedem Fehler, auch nach deiner eigenen falschen Anfrage, und warum etwas gescheitert ist, unterscheidet er nicht.

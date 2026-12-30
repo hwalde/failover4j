@@ -2,6 +2,7 @@ package de.entwicklertraining.failover4j;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 
 /** What happens inside, for logs and metrics. Subscribe with {@link Failover.Builder#onEvent}. */
 public sealed interface FailoverEvent {
@@ -24,5 +25,9 @@ public sealed interface FailoverEvent {
 
     /** A route that had been blocked works again. */
     record Recovered(String route) implements FailoverEvent {
+    }
+
+    /** A call ended without an answer from any route. {@code route} is "all routes". */
+    record NobodyAnswered(String route, Duration duration, List<FailedAttempt> failures) implements FailoverEvent {
     }
 }

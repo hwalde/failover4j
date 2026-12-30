@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.file.FileSystemException;
 import java.time.DateTimeException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
@@ -35,7 +36,14 @@ final class Classifier {
             "content_filter", "content_policy", "misalignment_policy_violation",
             "\"refusal\"", "content management policy", "content policy", "prohibited_content",
             "responsibleaipolicyviolation", "requires moderation", "input was flagged", "guardrail_intervened",
-            "output blocked by content filtering");
+            "output blocked by content filtering", "usage policy", "usage policies", "acceptable use", "safety system",
+            "violates our", "violation of our");
+
+    /** Not the question is unwelcome but you are. */
+    private static final Pattern LOCKED_OUT = Pattern.compile(
+            "\\b(?:account|organi[sz]ation|project|api key|access)\\b[^.\\n]{0,60}\\b(?:disabled|suspended|deactivated|terminated|banned|revoked)\\b");
+
+    private static final Pattern THREAT = Pattern.compile("\\b(?:may|might|could|would|if|(?:can|will) (?:be|get|lead|result))\\b");
 
     private static final Pattern ACCOUNT = any(
             "insufficient_quota", "insufficient balance", "insufficient credits", "insufficient_balance",
@@ -101,11 +109,27 @@ final class Classifier {
         return new Failure(kind, null, message(error, chain), null, error);
     }
 
+    /** "Your account has been suspended", but not "repeated violations may result in your account being suspended". */
+    private static boolean isLockedOut(String text) {
+        for (String sentence : text.split("[.!\\n]")) {
+            if (LOCKED_OUT.matcher(sentence).find() && !THREAT.matcher(sentence).find()) return true;
+        }
+        return false;
+    }
+
+    static Duration ownLimit(Throwable error) {
+        for (Throwable e : chain(error)) {
+            if (e instanceof OwnLimitException limit) return limit.free();
+        }
+        return null;
+    }
+
     private static FailureKind ourOwn(List<Throwable> chain) {
         for (Throwable error : chain) {
             if (error instanceof UnusableAnswerException unusable) {
                 return unusable.isRefusal() ? FailureKind.REFUSED : FailureKind.UNUSABLE;
             }
+            if (error instanceof OwnLimitException) return FailureKind.OWN_LIMIT;
             if (error instanceof AttemptTimeoutException) return FailureKind.TIMEOUT;
             if (error instanceof AllRoutesFailedException) return FailureKind.UNAVAILABLE;   // a failover in a failover
             if (error instanceof CancellationException || error instanceof InterruptedException) {
@@ -117,6 +141,7 @@ final class Classifier {
 
     private static FailureKind byStatus(int status, String text) {
         if (status < 500) {
+            if (isLockedOut(text)) return FailureKind.ACCOUNT;
             if (status != 429 && CONTEXT.matcher(text).find()) return FailureKind.CONTEXT_TOO_LONG;
             if (status != 429 && NOT_SUPPORTED.matcher(text).find()) return FailureKind.NOT_SUPPORTED;
             if (status != 429 && REFUSED.matcher(text).find()) return FailureKind.REFUSED;

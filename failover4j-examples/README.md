@@ -49,12 +49,13 @@ mvn -q -pl failover4j-examples exec:java -Dexample=SpringAiExample
 ## Look it up when you need it
 
 <details>
-<summary><b>The provider</b>: limits, silence, slowness, a retired model, only one provider</summary>
+<summary><b>The provider</b>: limits, very many calls, silence, slowness, a retired model, only one provider</summary>
 
 | Your situation | Example | What you learn |
 |---|---|---|
 | You have only one provider | [WhenYouHaveOnlyOneProvider](src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenYouHaveOnlyOneProvider.java) | what works without a second one |
 | Too many requests | [WhenYouHitTheRateLimit](src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenYouHitTheRateLimit.java) | when waiting is worth it, and when it is not |
+| Very many calls | [WhenYouMakeVeryManyCalls](src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenYouMakeVeryManyCalls.java) | counting yourself: reserve, call, settle |
 | The provider says nothing at all | [WhenTheProviderHangs](src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheProviderHangs.java) | time limits |
 | The answers come drop by drop | [WhenTheModelIsTooSlow](src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheModelIsTooSlow.java) | a minimum speed |
 | Your model has been switched off | [WhenTheModelIsRetired](src/main/java/de/entwicklertraining/failover4j/examples/situations/WhenTheModelIsRetired.java) | alerts for things only you can fix |

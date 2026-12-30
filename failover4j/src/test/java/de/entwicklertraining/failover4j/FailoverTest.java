@@ -614,6 +614,303 @@ class FailoverTest {
         assertThat(llm.status().get(0).available()).isTrue();
     }
 
+    // ---- one failure is not an outage ----
+
+    /** While the first call is waiting for route a, {@code others} answers have come from there. */
+    private void failsLateWhileOthersWork(Failover<String> llm, Exception error) {
+        String answer = llm.call(route -> {
+            if (!route.equals("a")) return route;
+            time.advance(Duration.ofSeconds(1));
+            assertThat(llm.<String>call(other -> other)).isEqualTo("a");
+            throw error;
+        });
+        assertThat(answer).isEqualTo("b");
+    }
+
+    @Test
+    void aSingleFailureDoesNotTakeTheRouteAwayFromThoseItWorksFor() throws Exception {
+        for (Exception error : List.of(http(503, ""), new java.net.SocketTimeoutException("Read timed out"), http(401, "one odd answer"))) {
+            Failover<String> llm = routes(b -> b.retries(0), "a", "b");
+            failsLateWhileOthersWork(llm, error);
+            assertThat(llm.status().get(0).available()).as(error.toString()).isTrue();
+        }
+        assertThat(alerts.poll(100, TimeUnit.MILLISECONDS)).isNull();
+    }
+
+    /** Answers take longer than errors, so the one that works usually began before the one that fails. */
+    @Test
+    void aSuccessThatArrivesInTheMeantimeIsEnough() {
+        Failover<String> llm = routes(b -> b.retries(0), "a", "b");
+        CountDownLatch slowIsUnderWay = new CountDownLatch(1), letItAnswer = new CountDownLatch(1);
+        var slow = llm.<String>callAsync(route -> {
+            slowIsUnderWay.countDown();
+            letItAnswer.await();
+            return route;
+        });
+        String answer = llm.call(route -> {
+            if (!route.equals("a")) return route;
+            slowIsUnderWay.await();
+            time.advance(Duration.ofMillis(20));
+            letItAnswer.countDown();
+            assertThat(slow.join()).isEqualTo("a");
+            throw http(503, "");
+        });
+        assertThat(answer).isEqualTo("b");
+        assertThat(llm.status().get(0).available()).isTrue();
+    }
+
+    @Test
+    void butNotIfItHappensAgainAndAgain() {
+        Failover<String> llm = routes(b -> b.retries(0), "a", "b");
+        for (int i = 0; i < 4; i++) failsLateWhileOthersWork(llm, http(503, ""));
+        assertThat(llm.status().get(0).available()).as("four of eight, could be bad luck").isTrue();
+        failsLateWhileOthersWork(llm, http(503, ""));
+        assertThat(llm.status().get(0).available()).as("five of ten, that is no accident").isFalse();
+    }
+
+    @Test
+    void aSecondKeyProblemIsEnough() throws Exception {
+        Failover<String> llm = routes(b -> b.retries(0), "a", "b");
+        for (int i = 0; i < 2; i++) failsLateWhileOthersWork(llm, http(402, ""));
+        assertThat(llm.status().get(0).available()).isFalse();
+        assertThat(alerts.poll(2, TimeUnit.SECONDS)).isNotNull();
+    }
+
+    @Test
+    void aDeadRouteIsLeftOutEvenIfSomebodyHasSetTheClockBack() {
+        Failover<String> llm = routes(b -> b.retries(0), "a", "b");
+        llm.call(failing(Map.of()));
+        time.jump(Duration.ofHours(-1));
+        time.advance(Duration.ofSeconds(1));
+        llm.call(failing(Map.of("a", http(503, ""))));
+        assertThat(llm.status().get(0).available()).isFalse();
+    }
+
+    @Test
+    void butIfTheProviderNamesATimeItCounts() {
+        Failover<String> llm = routes(b -> b.retries(0), "a", "b");
+        failsLateWhileOthersWork(llm, http(429, "", "Retry-After", "20"));
+        assertThat(llm.status().get(0).available()).isFalse();
+    }
+
+    @Test
+    void anOldFailureDoesNotUndoAReset() throws Exception {
+        Failover<String> llm = routes(b -> b.retries(0), "a", "b");
+        llm.call(route -> {
+            if (!route.equals("a")) return route;
+            time.advance(Duration.ofSeconds(5));
+            llm.reset("a");
+            throw http(401, "invalid api key");
+        });
+        assertThat(llm.status().get(0).available()).isTrue();
+        assertThat(alerts.poll(100, TimeUnit.MILLISECONDS)).isNull();
+    }
+
+    @Test
+    void aKeyThatComesAndGoesWithinSecondsIsOneIncident() throws Exception {
+        Failover<String> llm = routes(b -> b.recheckEvery(Duration.ofSeconds(1)), "a", "b");
+        for (int i = 0; i < 5; i++) {
+            llm.call(failing(Map.of("a", http(401, "invalid api key"))));
+            time.advance(Duration.ofSeconds(2));
+            llm.call(failing(Map.of()));
+            time.advance(Duration.ofSeconds(2));
+        }
+        assertThat(alerts.poll(2, TimeUnit.SECONDS)).isNotNull();
+        assertThat(alerts.poll(200, TimeUnit.MILLISECONDS)).isNull();
+    }
+
+    @Test
+    void aRouteThatStaysSlowIsLeftOutLongerEachTime() {
+        Failover<String> llm = routes(b -> b.minTokensPerSecond(50), "a", "b");
+        for (int minutes : new int[]{1, 2, 4, 8, 15, 15}) {
+            for (int i = 0; i < 5; i++) {
+                assertThat(llm.<String>call((route, attempt) -> {
+                    time.advance(Duration.ofSeconds(10));
+                    attempt.outputTokens(100);
+                    return route;
+                })).isEqualTo("a");
+            }
+            Block block = llm.status().get(0).block();
+            assertThat(Duration.between(block.since(), block.until())).isEqualTo(Duration.ofMinutes(minutes));
+            time.advance(Duration.ofMinutes(minutes).plusSeconds(1));
+        }
+    }
+
+    // ---- nobody answers ----
+
+    @Test
+    void youHearAboutItIfNobodyAnswers() throws Exception {
+        Failover<String> llm = routes(b -> b.retries(0), "a", "b");
+        for (int i = 0; i < 3; i++) {
+            assertThatThrownBy(() -> llm.call(failing(Map.of("a", http(503, ""), "b", http(503, "down"))))).isInstanceOf(AllRoutesFailedException.class);
+        }
+        Alert alert = alerts.poll(2, TimeUnit.SECONDS);
+        assertThat(alert.route()).isEqualTo("all routes");
+        assertThat(alert.message()).contains("No LLM route answers", "b, UNAVAILABLE: HTTP 503 down");
+        assertThat(alerts.poll(200, TimeUnit.MILLISECONDS)).as("once").isNull();
+        assertThat(events).filteredOn(FailoverEvent.NobodyAnswered.class::isInstance).hasSize(3);
+
+        llm.resetAll();
+        llm.call(failing(Map.of()));
+        time.advance(Duration.ofMinutes(20));
+        assertThatThrownBy(() -> llm.call(failing(Map.of("a", http(503, ""), "b", http(503, "")))));
+        assertThat(alerts.poll(2, TimeUnit.SECONDS)).as("a new outage").isNotNull();
+    }
+
+    @Test
+    void aQuestionThatNobodyWantsToAnswerIsNoOutage() throws Exception {
+        Failover<String> llm = routes("a", "b");
+        HttpFailureException policy = http(403, "This request violates our usage policy.");
+        assertThatThrownBy(() -> llm.call(failing(Map.of("a", policy, "b", policy)))).isInstanceOf(AllRoutesFailedException.class);
+        assertThat(llm.status()).as("the next user is innocent").allMatch(RouteStatus::available);
+        assertThat(alerts.poll(200, TimeUnit.MILLISECONDS)).isNull();
+    }
+
+    // ---- limits of your own ----
+
+    @Test
+    void asksTheNextRouteBeforeTheProviderHasToSayNo() {
+        Failover<String> llm = routes(b -> b.route("a", "a", o -> o.requestsPerMinute(2)).route("b", "b"));
+        for (int i = 0; i < 4; i++) llm.call(failing(Map.of()));
+        assertThat(asked).containsExactly("a", "a", "b", "b");
+        assertThat(llm.status()).as("nobody is blocked for it").allMatch(RouteStatus::available);
+        time.advance(Duration.ofMinutes(1));
+        llm.call(failing(Map.of()));
+        assertThat(asked).last().isEqualTo("a");
+    }
+
+    @Test
+    void waitsForTheNextMinuteIfThereIsNobodyElse() {
+        Failover<String> llm = routes(b -> b.route("a", "a", o -> o.requestsPerMinute(1)));
+        llm.call(failing(Map.of()));
+        time.advance(Duration.ofSeconds(20));
+        llm.call(failing(Map.of()));
+        assertThat(asked).hasSize(2);
+        assertThat(time.naps).containsExactly(Duration.ofSeconds(41));   // the rest of the minute and a bit of chance
+    }
+
+    @Test
+    void doesNotWaitForTheNextMinuteIfTheUserCannot() {
+        Failover<String> llm = routes(b -> b.route("a", "a", o -> o.requestsPerMinute(1)).totalTimeout(Duration.ofSeconds(30)));
+        llm.call(failing(Map.of()));
+        assertThatThrownBy(() -> llm.call(failing(Map.of()))).isInstanceOfSatisfying(AllRoutesFailedException.class, e -> {
+            assertThat(e).hasMessageContaining("limits you have set yourself");
+            assertThat(e.retryAfter()).contains(Duration.ofMinutes(1));
+        });
+    }
+
+    @Test
+    void reservesTokensAndCorrectsTheEstimate() {
+        Failover<String> llm = routes(b -> b.route("a", "a", o -> o.tokensPerMinute(1_000)).route("b", "b"));
+        Failover.AttemptCall<String, String> call = (route, attempt) -> {
+            attempt.reserveTokens(600);
+            attempt.usedTokens(300);
+            return route;
+        };
+        assertThat(java.util.stream.IntStream.range(0, 4).mapToObj(i -> llm.<String>call(call)).toList())
+                .as("300 used each, and another 600 have to fit").containsExactly("a", "a", "b", "b");
+    }
+
+    @Test
+    void aRequestThatWasNotSentDoesNotCount() {
+        UsageStore store = new InMemoryUsageStore();
+        Failover<String> llm = routes(b -> b.usageStore(store).route("a", "a", o -> o.requestsPerMinute(10).tokensPerMinute(100)).route("b", "b"));
+        llm.call((route, attempt) -> {
+            attempt.reserveTokens(90);
+            return route;
+        });
+        llm.call((route, attempt) -> {
+            attempt.reserveTokens(90);
+            return route;
+        });
+        var minute = time.now().truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
+        assertThat(store.add("a:requests", minute, 0)).isEqualTo(1);
+        assertThat(store.add("a:tokens", minute, 0)).isEqualTo(90);
+    }
+
+    @Test
+    void anErrorCostsNoTokensAndTheRouteIsStillLeftOut() {
+        Failover<String> llm = routes(b -> b.route("a", "a", o -> o.tokensPerMinute(1_000)).route("b", "b"));
+        llm.call((route, attempt) -> {
+            asked.add(route);
+            attempt.reserveTokens(400);
+            if (route.equals("a")) throw http(503, "");
+            return route;
+        });
+        assertThat(asked).as("three attempts fit, because the failed ones are given back").containsExactly("a", "a", "a", "b");
+        assertThat(llm.status().get(0).available()).isFalse();
+    }
+
+    @Test
+    void aRepetitionThatDoesNotFitAnyMoreDoesNotHideTheOutage() {
+        Failover<String> llm = routes(b -> b.route("a", "a", o -> o.requestsPerMinute(1)).route("b", "b"));
+        llm.call(failing(Map.of("a", http(503, ""))));
+        assertThat(asked).containsExactly("a", "b");
+        assertThat(llm.status().get(0).block().kind()).isEqualTo(FailureKind.UNAVAILABLE);
+    }
+
+    @Test
+    void youAlsoHearAboutAnOutageThatNobodyUnderstands() throws Exception {
+        Failover<String> llm = routes("a", "b");
+        Exception odd = new Exception("kaputt");
+        assertThatThrownBy(() -> llm.call(failing(Map.of("a", odd, "b", odd))));
+        assertThat(alerts.poll(2, TimeUnit.SECONDS).message()).contains("kaputt");
+    }
+
+    @Test
+    void aBrokenUsageStoreLimitsNobody() {
+        Failover<String> llm = routes(b -> b.route("a", "a", o -> o.requestsPerMinute(1))
+                .usageStore((key, minute, amount) -> { throw new IllegalStateException("redis is down"); }));
+        for (int i = 0; i < 3; i++) llm.call(failing(Map.of()));
+        assertThat(asked).hasSize(3);
+    }
+
+    // ---- clocks, stores, rules ----
+
+    @Test
+    void somebodySetsTheClock() {
+        Failover<String> llm = routes(b -> b.retries(0), "a", "b");
+        llm.call(failing(Map.of("a", http(503, ""))));
+        time.jump(Duration.ofHours(-1));
+        assertThat(llm.status().get(0).available()).as("not left out for an hour").isTrue();
+        assertThat(llm.<String>call(route -> {
+            time.jump(Duration.ofHours(3));
+            return route;
+        })).as("the call does not run out of time").isEqualTo("a");
+    }
+
+    @Test
+    void aGoodDayCostsOneLookIntoTheStore() {
+        java.util.concurrent.atomic.AtomicInteger looks = new java.util.concurrent.atomic.AtomicInteger();
+        InMemoryBlockStore memory = new InMemoryBlockStore();
+        BlockStore counting = new BlockStore() {
+            @Override
+            public Block get(String key) {
+                looks.incrementAndGet();
+                return memory.get(key);
+            }
+
+            @Override
+            public void put(String key, Block block) {
+                memory.put(key, block);
+            }
+
+            @Override
+            public void remove(String key) {
+                memory.remove(key);
+            }
+        };
+        Failover<String> llm = routes(b -> b.blockStore(counting), "a", "b");
+        llm.call(failing(Map.of()));
+        assertThat(looks.get()).isLessThanOrEqualTo(2);
+    }
+
+    @Test
+    void aBrokenRuleDoesNotHideTheFailure() {
+        Failover<String> llm = routes(b -> b.retries(0).classify(e -> { throw new NullPointerException("in the rule"); }), "a", "b");
+        assertThat(llm.<String>call(failing(Map.of("a", http(503, ""))))).isEqualTo("answer from b");
+    }
+
     @Test
     void aListIsNotARoute() {
         assertThatThrownBy(() -> Failover.of(List.of("a", "b"))).hasMessageContaining("one by one");

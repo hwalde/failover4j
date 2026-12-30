@@ -46,7 +46,7 @@ FailoverChatModel.of(Failover.<ChatModel>builder()
   `maxTokens` and tools for every model, options of a specific provider for models of that provider.
   **The model name of a request is ignored**, the route decides about it.
 - **Who answered?** `response.getMetadata().get(FailoverChatModel.ROUTE)`
-- **`withCheck`** rejects an answer and appends the reason to the request for the next model. Not for streams, your user
+- **`withCheck`** rejects an answer. The next model gets to see the answer and your objection. Not for streams, your user
   has read them by then.
 - **Streaming** switches until the first content or tool call arrives. An error after that reaches your subscriber.
 - **Without Spring Boot** Maven may pick a `jackson-annotations` that is too old for Spring AI
@@ -79,7 +79,9 @@ StreamingChatModel streaming = FailoverStreamingChatModel.of(openAiStreaming, an
   model fails.
 - The experimental variant of `StreamingChatModel` that returns a `Publisher` is not supported.
 - `chatAsync` works for every model, even if it has no asynchronous API itself.
-- `withCheck(...)` rejects an answer and tells the next model why, as with Spring AI. Not for streams.
+- `withCheck(...)` rejects an answer, and the next model gets to see it with your objection, as with Spring AI. Not for streams.
+- When a streaming model is given up before its first token, LangChain4j offers no way to close the connection. It ends with the
+  first token that arrives too late, or with the timeout of your client.
 - LangChain4j drops the response headers, so a `Retry-After` header is lost. A time in the text of the error is found.
 
 **Structured output.** `AiServices` parse the JSON *behind* the model, so a `ChatModel` cannot notice that something is missing.

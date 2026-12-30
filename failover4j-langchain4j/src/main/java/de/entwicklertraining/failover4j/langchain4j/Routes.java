@@ -9,6 +9,7 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.FinishReason;
+import dev.langchain4j.model.output.TokenUsage;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -66,9 +67,17 @@ final class Routes {
     }
 
     static void reportTokens(ChatResponse response, Attempt attempt) {
-        if (response.tokenUsage() != null && response.tokenUsage().outputTokenCount() != null) {
-            attempt.outputTokens(response.tokenUsage().outputTokenCount());
-        }
+        TokenUsage usage = response == null ? null : response.tokenUsage();
+        if (usage == null) return;
+        if (usage.outputTokenCount() != null) attempt.outputTokens(usage.outputTokenCount());
+        if (usage.totalTokenCount() != null && usage.totalTokenCount() > 0) attempt.usedTokens(usage.totalTokenCount());
+    }
+
+    /** Rough on purpose. The real number corrects it afterwards. */
+    static long estimate(ChatRequest request) {
+        long letters = request.messages().stream().mapToLong(message -> message.toString().length()).sum();
+        Integer answer = request.maxOutputTokens();
+        return letters / 3 + (answer == null ? 500 : Math.min(answer, 2_000));
     }
 
     static <M> Set<Capability> common(Failover<M> models, Function<M, Set<Capability>> capabilities) {

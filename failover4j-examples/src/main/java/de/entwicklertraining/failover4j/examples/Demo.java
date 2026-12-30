@@ -84,6 +84,7 @@ public class Demo {   // the code behind every scene is explained in situations/
                     + (Duration.between(java.time.Instant.now(), blocked.until()).toSeconds() + 1) + " s" + RESET);
             case FailoverEvent.Succeeded ok -> System.out.println(GREEN + "  ✓  " + pad(ok.route()) + "answered" + RESET);
             case FailoverEvent.Recovered ignored -> { }
+            case FailoverEvent.NobodyAnswered ignored -> { }      // the exception says the same
         }
     }
 

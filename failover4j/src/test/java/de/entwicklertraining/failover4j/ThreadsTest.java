@@ -174,13 +174,15 @@ class ThreadsTest {
     }
 
     @Test
-    void beingCutShortByTheTotalTimeIsNotTheRoutesFault() {
-        Failover<String> llm = Failover.<String>builder().route("a").totalTimeout(Duration.ofMillis(100)).build();
+    void whoOnlyGotTheRestOfTheTotalTimeIsNotToBlame() {
+        Failover<String> llm = Failover.<String>builder().route("a").route("b")
+                .attemptTimeout(Duration.ofMillis(200)).totalTimeout(Duration.ofMillis(260)).build();
         assertThatThrownBy(() -> llm.call(route -> {
             Thread.sleep(5_000);
             return route;
         })).isInstanceOf(AllRoutesFailedException.class);
-        assertThat(llm.status()).allMatch(RouteStatus::available);
+        assertThat(llm.status().get(0).available()).as("had all the time it was promised").isFalse();
+        assertThat(llm.status().get(1).available()).as("had 60 ms").isTrue();
     }
 
     @Test
@@ -222,12 +224,13 @@ class ThreadsTest {
 
     @Test
     void aClientTimeoutWithTheRestOfTheTotalTimeIsNotTheRoutesFault() {
-        Failover<String> llm = Failover.<String>builder().route("a").runInCallerThread().totalTimeout(Duration.ofMillis(100)).build();
+        Failover<String> llm = Failover.<String>builder().route("a").route("b").runInCallerThread()
+                .attemptTimeout(Duration.ofMillis(200)).totalTimeout(Duration.ofMillis(260)).build();
         assertThatThrownBy(() -> llm.call((route, attempt) -> {
             Thread.sleep(attempt.timeLeft());
             throw new java.net.SocketTimeoutException("Read timed out");
         })).isInstanceOf(AllRoutesFailedException.class);
-        assertThat(llm.status()).allMatch(RouteStatus::available);
+        assertThat(llm.status().get(1).available()).isTrue();
     }
 
     @Test
@@ -241,6 +244,99 @@ class ThreadsTest {
         })).isInstanceOf(CancellationException.class);
         assertThat(Thread.interrupted()).isTrue();
         assertThat(asked).containsExactly("a");
+        assertThat(llm.status()).allMatch(RouteStatus::available);
+    }
+
+    @Test
+    void aTotalTimeoutAloneLeavesTimeForTheNextRoute() {
+        Failover<String> llm = Failover.<String>builder().route("a").route("b").totalTimeout(Duration.ofMillis(400)).build();
+        Failover.Call<String, String> aHangs = route -> {
+            if (route.equals("a")) Thread.sleep(5_000);
+            return route;
+        };
+        assertThat(llm.<String>call(aHangs)).isEqualTo("b");
+        assertThat(llm.status().get(0).available()).as("the next call does not wait for it again").isFalse();
+    }
+
+    @Test
+    void nothingIsWrittenAfterTheCallWasCancelledInTheMiddleOfAStream() throws Exception {
+        List<Integer> page = new CopyOnWriteArrayList<>();
+        CountDownLatch begun = new CountDownLatch(3);
+        CountDownLatch clientDone = new CountDownLatch(1);
+        var answer = Failover.of("a").callAsync((route, attempt) -> {
+            try {
+                for (int i = 0; i < 200; i++) {
+                    int token = i;
+                    attempt.commit(() -> page.add(token));
+                    begun.countDown();
+                    try {
+                        Thread.sleep(5);
+                    } catch (InterruptedException e) {
+                        // a client that does not care
+                    }
+                }
+                return route;
+            } finally {
+                clientDone.countDown();
+            }
+        });
+        begun.await();
+        answer.cancel(true);
+        clientDone.await();
+        assertThat(page.size()).as("commit throws, so even this client has to stop").isLessThan(20);
+    }
+
+    @Test
+    void aStreamThatFallsSilentEndsIfYouWantItTo() {
+        Failover<String> llm = impatient().silenceTimeout(Duration.ofMillis(150)).build();
+        StringBuilder page = new StringBuilder();
+        String fine = llm.call((route, attempt) -> {
+            for (int i = 0; i < 6; i++) {
+                attempt.commit(() -> page.append('.'));
+                Thread.sleep(60);   // 360 ms altogether, but never silent for long
+            }
+            return route;
+        });
+        assertThat(fine).isEqualTo("a");
+        assertThatThrownBy(() -> llm.call((route, attempt) -> {
+            attempt.commit(() -> page.append('!'));
+            Thread.sleep(10_000);
+            return route;
+        })).isInstanceOf(AttemptTimeoutException.class).hasMessageContaining("silent");
+    }
+
+    @Test
+    void aBrokenContextWrapperIsReportedAtOnce() {
+        Failover<String> throwing = impatient().propagateContext(work -> () -> { throw new IllegalStateException("no tenant"); }).build();
+        Failover<String> forgetful = impatient().propagateContext(work -> () -> { }).build();
+        for (Failover<String> llm : List.of(throwing, forgetful)) {
+            assertThatThrownBy(() -> llm.call(route -> route)).hasMessageContaining("propagateContext");
+            assertThatThrownBy(() -> llm.callAsync(route -> route).get(2, java.util.concurrent.TimeUnit.SECONDS))
+                    .hasMessageContaining("propagateContext");
+            assertThat(llm.status()).as("not the providers' fault").allMatch(RouteStatus::available);
+        }
+    }
+
+    @Test
+    void theSilenceTimeoutOnlyConcernsStreams() {
+        Failover<String> llm = impatient().retries(0).silenceTimeout(Duration.ofMillis(100)).build();
+        assertThat(llm.<String>call(route -> route)).isEqualTo("a");
+        assertThat(llm.<String>call(route -> {
+            if (route.equals("a")) throw new HttpFailureException(503, "", null);
+            Thread.sleep(150);
+            return route;
+        })).isEqualTo("b");
+    }
+
+    @Test
+    void aSlowPageIsNotASilentModel() {
+        Failover<String> llm = impatient().silenceTimeout(Duration.ofMillis(100)).build();
+        String answer = llm.call((route, attempt) -> {
+            for (int i = 0; i < 3; i++) attempt.commit(() -> Thread.sleep(250));
+            return route;
+        });
+        assertThat(answer).isEqualTo("a");
+        assertThat(Thread.currentThread().isInterrupted()).isFalse();
         assertThat(llm.status()).allMatch(RouteStatus::available);
     }
 }

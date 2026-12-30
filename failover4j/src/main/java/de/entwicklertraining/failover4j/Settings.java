@@ -11,7 +11,8 @@ record Settings(int retries, Duration attemptTimeout, Duration totalTimeout, Dur
                 Duration recheck, Duration patience, double minTokensPerSecond, boolean callerThread,
                 UnaryOperator<Runnable> context, Map<FailureKind, Reaction> reactions,
                 List<Function<Throwable, FailureKind>> rules, BlockStore store,
-                List<Consumer<FailoverEvent>> listeners, List<Consumer<Alert>> alerts, Time time, Backoff backoff) {
+                List<Consumer<FailoverEvent>> listeners, List<Consumer<Alert>> alerts, Duration silenceTimeout, Usage usage,
+                Time time, Backoff backoff) {
 
     Reaction reaction(FailureKind kind) {
         return reactions.getOrDefault(kind, kind.reaction);
@@ -21,7 +22,14 @@ record Settings(int retries, Duration attemptTimeout, Duration totalTimeout, Dur
     Failure classify(Throwable error) {
         Failure failure = Classifier.classify(error);
         for (Function<Throwable, FailureKind> rule : rules) {
-            FailureKind kind = rule.apply(error);
+            FailureKind kind = null;
+            try {
+                kind = rule.apply(error);
+            } catch (RuntimeException broken) {   // must not hide the failure it was asked about
+                broken.addSuppressed(error);
+                System.getLogger("de.entwicklertraining.failover4j")
+                        .log(System.Logger.Level.WARNING, "A rule of classify() failed and is ignored", broken);
+            }
             if (kind != null) return failure.withKind(kind);
         }
         return failure;

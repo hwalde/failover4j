@@ -66,7 +66,9 @@ public final class FailoverStreamingChatModel implements StreamingChatModel {
         AtomicBoolean cancelled = new AtomicBoolean();
         models.callAsync((model, attempt) -> {
             Relay relay = new Relay(handler, attempt, cancelled);
-            model.chat(Routes.withModelOf(model.defaultRequestParameters(), request), options, relay);
+            ChatRequest adapted = Routes.withModelOf(model.defaultRequestParameters(), request);
+            attempt.reserveTokens(Routes.estimate(adapted));
+            model.chat(adapted, options, relay);
             return relay.await();
         }).whenComplete((response, error) -> {
             if (cancelled.get()) return;   // by the handler itself. LangChain4j does not call it any more then
