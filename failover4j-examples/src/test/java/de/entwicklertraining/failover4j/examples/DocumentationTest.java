@@ -1,5 +1,7 @@
 package de.entwicklertraining.failover4j.examples;
 
+import de.entwicklertraining.cancellation.CancellationToken;
+import de.entwicklertraining.cancellation.CancellationTokenSource;
 import de.entwicklertraining.failover4j.AllRoutesFailedException;
 import de.entwicklertraining.failover4j.Failover;
 import de.entwicklertraining.failover4j.FailoverEvent;
@@ -9,6 +11,7 @@ import de.entwicklertraining.failover4j.HttpFailureException;
 import de.entwicklertraining.failover4j.Reaction;
 import de.entwicklertraining.failover4j.UnusableAnswerException;
 import de.entwicklertraining.failover4j.springai.FailoverChatModel;
+import de.entwicklertraining.openrouter4j.OpenRouterClient;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
@@ -21,6 +24,10 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -141,6 +148,76 @@ class DocumentationTest {
         List<Duration> later = new ArrayList<>();
         assertThatThrownBy(() -> isShop("example.com", later::add)).isInstanceOf(AllRoutesFailedException.class);
         assertThat(later).containsExactly(Duration.ofMinutes(5));
+    }
+
+    static boolean onlyThisInput(AllRoutesFailedException e) {
+        return e.failures().stream().allMatch(failed -> switch (failed.failure().kind()) {
+            case UNUSABLE, REFUSED, CONTEXT_TOO_LONG, NOT_SUPPORTED -> true;
+            default -> false;
+        });
+    }
+
+    @Test
+    void skipTheInputOrStopTheBatch() {
+        Failover<String> llm = Failover.<String>builder().route("a").route("b").retries(0).build();
+        AllRoutesFailedException input = org.junit.jupiter.api.Assertions.assertThrows(AllRoutesFailedException.class,
+                () -> llm.call(route -> ""));
+        AllRoutesFailedException outage = org.junit.jupiter.api.Assertions.assertThrows(AllRoutesFailedException.class,
+                () -> llm.call(route -> {
+                    if (route.equals("a")) return "";
+                    throw new HttpFailureException(503, "down", null);
+                }));
+        assertThat(onlyThisInput(input)).isTrue();
+        assertThat(onlyThisInput(outage)).isFalse();
+
+        List<String> skipped = new ArrayList<>();
+        batch(llm, List.of("good", "strange", "good"), skipped);
+        assertThat(skipped).containsExactly("strange");
+        assertThatThrownBy(() -> batch(llm, java.util.Collections.nCopies(9, "strange"), skipped))
+                .isInstanceOf(AllRoutesFailedException.class);
+        assertThat(skipped).hasSize(1 + 4);
+    }
+
+    private static void batch(Failover<String> llm, List<String> websites, List<String> skipped) {
+        int inARow = 0;
+        for (String website : websites) {
+            try {
+                llm.call(model -> website.equals("strange") ? "" : "yes");
+                inARow = 0;
+            } catch (AllRoutesFailedException e) {
+                if (!onlyThisInput(e) || ++inARow == 5) throw e;
+                skipped.add(website);
+            }
+        }
+    }
+
+    /** Compiled, not run: needs a real model. */
+    static String withToken(Failover<String> models, CancellationToken token, OpenRouterClient client, String question) {
+        CompletableFuture<String> answer = models.callAsync(model -> client.chat().completion()
+                .model(model).addMessage("user", question).execute().assistantMessage());
+        token.onCancelled(t -> answer.cancel(true));
+        return answer.join();
+    }
+
+    @Test
+    void cancelledFromOutside() throws Exception {
+        CountDownLatch asked = new CountDownLatch(1);
+        CountDownLatch stopped = new CountDownLatch(1);
+        CancellationTokenSource source = CancellationTokenSource.create();
+        CompletableFuture<String> answer = models.callAsync(model -> {
+            asked.countDown();
+            try {
+                Thread.sleep(10_000);
+            } finally {
+                stopped.countDown();
+            }
+            return model;
+        });
+        source.getToken().onCancelled(t -> answer.cancel(true));
+        assertThat(asked.await(5, TimeUnit.SECONDS)).isTrue();
+        source.cancel();
+        assertThatThrownBy(answer::join).isInstanceOf(CancellationException.class);
+        assertThat(stopped.await(5, TimeUnit.SECONDS)).isTrue();
     }
 
     static List<String> parse(String answer) {

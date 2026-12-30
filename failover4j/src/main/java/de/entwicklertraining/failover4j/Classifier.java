@@ -37,7 +37,7 @@ final class Classifier {
             "\"refusal\"", "content management policy", "content policy", "prohibited_content",
             "responsibleaipolicyviolation", "requires moderation", "input was flagged", "guardrail_intervened",
             "output blocked by content filtering", "usage policy", "usage policies", "acceptable use", "safety system",
-            "violates our", "violation of our");
+            "violates our", "violation of our", "model refused to comply");
 
     /** Not the question is unwelcome but you are. */
     private static final Pattern LOCKED_OUT = Pattern.compile(
@@ -70,6 +70,14 @@ final class Classifier {
             "temporarily unavailable", "engine is currently", "upstream error", "provider returned error",
             "connection reset", "connection refused", "connection closed", "stream ended without");
 
+    /**
+     * OpenRouter's words for "the provider behind the model did not take it". With status 400 the request reached a
+     * provider and was rejected there. Another model often accepts the very same request.
+     */
+    private static final String REJECTED_BEHIND_THE_GATEWAY = "provider returned error";
+
+    private static final Pattern MADE_UP = Pattern.compile("^(?:Unknown (?:or missing )?tool|Failed to parse)");
+
     private static final Pattern NOT_CONNECTED = any("connect timed out", "connection timed out", "connect timeout");
 
     private static final Pattern TIMED_OUT = any("timed out", "timeout");
@@ -90,6 +98,7 @@ final class Classifier {
         FailureKind kind = details.status() != null && details.status() >= 400
                 ? byStatus(details.status(), details.text())
                 : withoutStatus(chain, details.text());
+        if (kind == FailureKind.RATE_LIMITED && ErrorDetails.saysQuota(chain)) kind = FailureKind.ACCOUNT;
         return new Failure(kind, details.status(), message(error, chain), details.retryAfter(), error);
     }
 
@@ -132,11 +141,14 @@ final class Classifier {
             if (error instanceof OwnLimitException) return FailureKind.OWN_LIMIT;
             if (error instanceof AttemptTimeoutException) return FailureKind.TIMEOUT;
             if (error instanceof AllRoutesFailedException) return FailureKind.UNAVAILABLE;   // a failover in a failover
-            if (error instanceof CancellationException || error instanceof InterruptedException) {
-                return FailureKind.CANCELLED;
-            }
+            if (error instanceof InterruptedException || isCancellation(error)) return FailureKind.CANCELLED;
         }
         return null;
+    }
+
+    /** Not everybody uses the one of the JDK. CancellationToken4J has its own, with the same name. */
+    private static boolean isCancellation(Throwable error) {
+        return error instanceof CancellationException || error.getClass().getSimpleName().equals("CancellationException");
     }
 
     private static FailureKind byStatus(int status, String text) {
@@ -154,6 +166,8 @@ final class Classifier {
             case 408, 504, 524 -> FailureKind.TIMEOUT;
             case 409, 424, 425 -> FailureKind.UNAVAILABLE;
             case 413 -> FailureKind.CONTEXT_TOO_LONG;
+            case 400, 422 -> text.contains(REJECTED_BEHIND_THE_GATEWAY)
+                    ? FailureKind.NOT_SUPPORTED : FailureKind.BAD_REQUEST;
             case 429 -> FailureKind.RATE_LIMITED;
             default -> status >= 500 ? FailureKind.UNAVAILABLE : FailureKind.BAD_REQUEST;
         };
@@ -183,6 +197,8 @@ final class Classifier {
         if (byType != null) return byType;
         if (OVERLOADED.matcher(text).find()) return FailureKind.UNAVAILABLE;
         if (TIMED_OUT.matcher(text).find()) return FailureKind.TIMEOUT;
+        // Comes last, because OpenRouter4J also reports errors of the provider that way if they arrive with status 200.
+        if (chain.stream().anyMatch(Classifier::isUnusableResponse)) return FailureKind.UNUSABLE;
         return FailureKind.UNKNOWN;
     }
 
@@ -222,9 +238,19 @@ final class Classifier {
         String name = error.getClass().getName();
         return name.startsWith("com.fasterxml.jackson.") || name.startsWith("tools.jackson.")
                 || name.startsWith("com.google.gson.") || name.startsWith("jakarta.json.")
-                || name.equals("org.json.JSONException")
+                || name.equals("org.json.JSONException") || quotesTheModel(error)
                 || error instanceof NumberFormatException || error instanceof DateTimeException
                 || error instanceof IllegalArgumentException && String.valueOf(error.getMessage()).startsWith("No enum constant");
+    }
+
+    /** The client says so itself, like api-base with its ApiResponseUnusableException. */
+    private static boolean isUnusableResponse(Throwable error) {
+        return error.getClass().getSimpleName().endsWith("ResponseUnusableException");
+    }
+
+    /** These quote what the model made up, and a tool named "get_rate_limit" is not a rate limit. */
+    private static boolean quotesTheModel(Throwable error) {
+        return isUnusableResponse(error) && MADE_UP.matcher(String.valueOf(error.getMessage())).find();
     }
 
     /** The parser failed because the connection did. An EOF only means that the JSON was cut off. */

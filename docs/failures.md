@@ -18,12 +18,12 @@ Everything Failover4J does follows from one question: who caused the problem?
 | `ACCOUNT` | `401`, `402`, `403`, `429` and `400` with a text about credit, quota or keys | `NEXT_ROUTE` | until fixed, plus alert |
 | `MODEL_NOT_FOUND` | `404`, `410`, `400` with "not a valid model ID" and the like | `NEXT_ROUTE` | until fixed, plus alert |
 | `CONTEXT_TOO_LONG` | `413`, `400` with "prompt is too long", `context_length_exceeded` | `NEXT_ROUTE` | no |
-| `NOT_SUPPORTED` | "No endpoints found that support image input", "does not support tools" | `NEXT_ROUTE` | no |
+| `NOT_SUPPORTED` | "No endpoints found that support image input", "does not support tools", OpenRouter's `400` "Provider returned error" | `NEXT_ROUTE` | no |
 | `REFUSED` | content filter, refusal, `400` and `403` with a text about usage policies | `NEXT_ROUTE` | no |
 | `OWN_LIMIT` | [a limit you have set yourself](recipes.md#very-many-calls-count-yourself) is used up, the provider was not asked | `NEXT_ROUTE` | no |
-| `UNUSABLE` | empty answer, an answer that is not the JSON, number, date or enum you expected, your `UnusableAnswerException` | `NEXT_ROUTE` | no, alert after three in a row |
+| `UNUSABLE` | empty answer, OpenRouter4J's `ApiResponseUnusableException` unless its text names an error of the provider, an answer that is not the JSON, number, date or enum you expected, your `UnusableAnswerException` | `NEXT_ROUTE` | no, alert after three in a row |
 | `BAD_REQUEST` | every other `4xx`, `NullPointerException` and friends in your lambda | `ABORT` | no |
-| `CANCELLED` | the thread was interrupted, the future was cancelled | `ABORT` | no |
+| `CANCELLED` | the thread was interrupted, the future was cancelled, any exception named `CancellationException` | `ABORT` | no |
 | `UNKNOWN` | nothing matched | `NEXT_ROUTE` | no |
 
 **Retry** means twice more by default, with exponential backoff and full jitter (up to 2 s, then up to 4 s, at least
@@ -84,6 +84,7 @@ System.out.println(Failure.of(exception));
 | Gemini | `400` "API key not valid" | wrong key, although 400 looks like your bug |
 | Bedrock | "Too many tokens, please wait" | rate limit, not a long prompt |
 | OpenRouter | `403` "Key limit exceeded" | the budget of the key is used up |
+| OpenRouter | `400` "Provider returned error" | your request reached a provider, and that one rejected it. Another model may well accept it |
 | OpenRouter | `200` with `"error"` in the body or `finish_reason: "error"` | the provider behind it failed |
 | Any reasoning model | `200`, empty, finish reason `length` | it spent all output tokens on thinking, raise the limit |
 
@@ -101,3 +102,6 @@ Failover.<String>builder()
 
 `on(FailureKind.BAD_REQUEST, Reaction.NEXT_ROUTE)` makes sense if your routes are very different models: some reject
 parameters that others accept. The price is that a real bug of yours now fails at every provider before you hear of it.
+
+With OpenRouter you rarely need it: if the provider behind the model says no ("Provider returned error"), the next model is asked
+anyway. If OpenRouter itself rejects your request, the call ends as usual.

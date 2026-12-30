@@ -21,7 +21,6 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 
 import static de.entwicklertraining.failover4j.FailoverTest.http;
@@ -77,6 +76,11 @@ class FailureTest {
             403 | {"error":{"code":403,"metadata":{"error_type":"refusal"}}}                          | REFUSED
             429 | Rate limit exceeded: free-models-per-day                                            | RATE_LIMITED
             502 | Provider returned error                                                             | UNAVAILABLE
+            429 | {"error":{"message":"Provider returned error","metadata":{"raw":"temporarily rate-limited upstream"}}} | RATE_LIMITED
+            400 | {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"message\":\"Could not process image\"}"}}} | NOT_SUPPORTED
+            422 | {"error":{"message":"Provider returned error","code":422}}                          | NOT_SUPPORTED
+            400 | {"error":{"message":"Provider returned error","metadata":{"raw":"prompt is too long: 9 tokens > 8 maximum"}}} | CONTEXT_TOO_LONG
+            400 | {"error":{"message":"Input required: specify prompt or messages","code":400}}       | BAD_REQUEST
             # Azure and Bedrock
             404 | {"error":{"code":"DeploymentNotFound"}}                                             | MODEL_NOT_FOUND
             400 | {"error":{"innererror":{"code":"ResponsibleAIPolicyViolation"}}}                    | REFUSED
@@ -106,7 +110,7 @@ class FailureTest {
         ConnectException unknownHost = new ConnectException();
         unknownHost.initCause(new java.nio.channels.UnresolvedAddressException());   // an IllegalArgumentException!
         assertThat(kind(unknownHost)).isEqualTo(FailureKind.UNAVAILABLE);
-        assertThat(kind(new CancellationException())).isEqualTo(FailureKind.CANCELLED);
+        assertThat(kind(new java.util.concurrent.CancellationException())).isEqualTo(FailureKind.CANCELLED);
         assertThat(kind(new RuntimeException("Maximum retries exhausted", http(429, "Rate limit")))).isEqualTo(FailureKind.RATE_LIMITED);
     }
 
@@ -128,6 +132,60 @@ class FailureTest {
         assertThat(kind(new NumberFormatException("For input string: \"about 5\""))).isEqualTo(FailureKind.UNUSABLE);
         assertThat(kind(new java.time.format.DateTimeParseException("no date", "soon", 0))).isEqualTo(FailureKind.UNUSABLE);
         assertThat(kind(org.assertj.core.api.Assertions.catchThrowable(() -> FailureKind.valueOf("MAYBE")))).isEqualTo(FailureKind.UNUSABLE);
+    }
+
+    /** Same name as the one of the JDK, but not related to it. So does CancellationToken4J. */
+    static class CancellationException extends RuntimeException {
+        CancellationException(Throwable cause) { super("stopped", cause); }
+    }
+
+    static class ApiResponseUnusableException extends RuntimeException {
+        ApiResponseUnusableException(String message, Throwable cause) { super(message, cause); }
+    }
+
+    static class SubscriptionCancellationException extends RuntimeException { }
+
+    static class ConnectionUnusableException extends RuntimeException { }
+
+    @Test
+    void recognisesCancellationsAndUselessAnswersOfOthersByName() {
+        assertThat(kind(new CancellationException(null))).isEqualTo(FailureKind.CANCELLED);
+        assertThat(kind(new RuntimeException("Request failed", new CancellationException(null)))).isEqualTo(FailureKind.CANCELLED);
+        for (String text : List.of("Unknown tool requested: rate limit", "Unknown tool requested: check_timeout",
+                "Unknown or missing tool name: get_rate_limit", "Failed to parse tool call arguments for check_timeout: ...",
+                "No content to parse")) {
+            assertThat(kind(new ApiResponseUnusableException(text, null))).as(text).isEqualTo(FailureKind.UNUSABLE);
+        }
+        assertThat(kind(new ApiResponseUnusableException("Cannot be read", new IOException("Connection reset"))))
+                .as("the connection is to blame").isEqualTo(FailureKind.UNAVAILABLE);
+        assertThat(kind(new ApiResponseUnusableException("Error inside the response: Provider returned error", null)))
+                .as("the provider is to blame").isEqualTo(FailureKind.UNAVAILABLE);
+
+        assertThat(kind(new SubscriptionCancellationException())).isEqualTo(FailureKind.UNKNOWN);
+        assertThat(kind(new ConnectionUnusableException())).isEqualTo(FailureKind.UNKNOWN);
+    }
+
+    public enum LimitType { RATE_LIMIT, QUOTA }
+
+    /** One exception for every 429, and a type that tells them apart. */
+    public static class TypedLimitException extends RuntimeException {
+        private final Object type;
+
+        TypedLimitException(int status, Object type) {
+            super("HTTP " + status);
+            this.type = type;
+        }
+
+        public Object getType() { return type; }
+    }
+
+    @Test
+    void aTypeCanSayThatTheQuotaIsUsedUp() {
+        assertThat(kind(new TypedLimitException(429, LimitType.QUOTA))).isEqualTo(FailureKind.ACCOUNT);
+        assertThat(kind(new TypedLimitException(429, LimitType.RATE_LIMIT))).isEqualTo(FailureKind.RATE_LIMITED);
+        assertThat(kind(new TypedLimitException(429, null))).isEqualTo(FailureKind.RATE_LIMITED);
+        assertThat(kind(new TypedLimitException(429, "quota"))).as("a text can mean both").isEqualTo(FailureKind.RATE_LIMITED);
+        assertThat(kind(new TypedLimitException(503, LimitType.QUOTA))).isEqualTo(FailureKind.UNAVAILABLE);
     }
 
     @Test

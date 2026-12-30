@@ -161,9 +161,9 @@ class ThreadsTest {
                 work.run();
             };
         }).build();
-        user.set("lea");
-        assertThat(llm.<String>call(route -> user.get())).isEqualTo("lea");
-        assertThat(llm.<String>callAsync(route -> user.get()).join()).isEqualTo("lea");
+        user.set("anna");
+        assertThat(llm.<String>call(route -> user.get())).isEqualTo("anna");
+        assertThat(llm.<String>callAsync(route -> user.get()).join()).isEqualTo("anna");
     }
 
     @Test

@@ -23,7 +23,7 @@ its own, each of them has to find out for itself.
 | `retries(n)` | 2 | How often the same route is asked again if waiting may help. |
 | `cooldown(first, max)` | 1 min, 15 min | How long a failing route is left out. Doubles with every relapse. |
 | `recheckEvery(d)` | 15 min | How often a route that needs a human is tried again. |
-| `patience(d)` | none | Keep trying for up to this long if nobody answers but waiting may help. For batch jobs. Comes on top of `totalTimeout`. |
+| `patience(d)` | 0, do not wait | Keep trying for up to this long if nobody answers but waiting may help. For batch jobs. Comes on top of `totalTimeout`. |
 | `minTokensPerSecond(n)` | off | Leaves out a route whose last five answers were slower (median). |
 | `on(kind, reaction)` | see [failures](failures.md) | Changes the reaction to a kind of failure. |
 | `classify(type, kind)`, `classify(rule)` | none | Your own rules for exceptions. |

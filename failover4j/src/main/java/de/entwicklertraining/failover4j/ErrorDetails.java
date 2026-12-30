@@ -90,6 +90,15 @@ record ErrorDetails(Integer status, String text, Duration retryAfter) {
         return null;
     }
 
+    /**
+     * api-base has one exception for every 429, and {@code getType()} tells whether it was the rate limit or the quota.
+     * Only an enum counts: "quota" in a text can mean both, see Gemini.
+     */
+    static boolean saysQuota(List<Throwable> chain) {
+        return chain.stream().anyMatch(error -> invoke(error, "getType") instanceof Enum<?> type
+                && type.name().equalsIgnoreCase("quota"));
+    }
+
     private static List<Object> sources(Throwable error) {
         List<Object> sources = new java.util.ArrayList<>(List.of(error));
         for (int i = 0; i < sources.size() && sources.size() < 5; i++) {

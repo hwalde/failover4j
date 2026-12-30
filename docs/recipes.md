@@ -15,6 +15,36 @@ boolean isShop(String website) {
 
 With `return false` your data says "not a shop", and nobody will ever notice that no LLM looked at it.
 
+## A batch: skip this input, or stop?
+
+If nobody answers, there are two very different reasons. The providers are down, then the next input will not fare any better.
+Or the models were there, and none of them could do anything with this one input. Then skip it and go on.
+
+```java
+static boolean onlyThisInput(AllRoutesFailedException e) {
+    return e.failures().stream().allMatch(failed -> switch (failed.failure().kind()) {
+        case UNUSABLE, REFUSED, CONTEXT_TOO_LONG, NOT_SUPPORTED -> true;
+        default -> false;
+    });
+}
+```
+
+```java
+int inARow = 0;
+for (String website : websites) {
+    try {
+        save(website, llm.call(model -> askWhetherShop(model, website)));
+        inARow = 0;
+    } catch (AllRoutesFailedException e) {
+        if (!onlyThisInput(e) || ++inARow == 5) throw e;     // an outage, or your prompt is to blame
+        skipped.add(website);                                // write it down, it is not a "no"
+    }
+}
+```
+
+Five in a row are no coincidence any more: probably your prompt, your request or your own check is wrong. A `BAD_REQUEST` does not
+get here at all, it ends the loop with its original exception.
+
 ## Repair, accept, reject, in this order
 
 Every rejection costs another call. If you are too strict, switching becomes the normal case and you pay twice for almost
@@ -119,6 +149,28 @@ late stream before its tokens get mixed up with the new answer.
 
 After the first token the time limits no longer apply. Against a stream that falls silent in the middle of a sentence there is
 `.silenceTimeout(Duration.ofSeconds(30))`. It needs a `commit` for every piece, as above.
+
+## Cancelled from outside
+
+A user presses *Stop*, or your application has a `CancellationToken` (CancellationToken4J, the one OpenRouter4J uses). Cancel
+the future, that is all:
+
+```java
+CompletableFuture<String> answer = models.callAsync(model -> client.chat().completion()
+        .model(model).addMessage("user", question).execute().assistantMessage());
+token.onCancelled(t -> answer.cancel(true));
+return answer.join();
+```
+
+This stops the running request as well as the waiting between two attempts, and works with every client. No further model is
+asked, no route is blocked. `join()` then throws a `java.util.concurrent.CancellationException`. Every other failure arrives as
+the cause of a `CompletionException`. The token keeps the callback until it is cancelled, so use one token per job, not one
+for the whole application.
+
+`onCancelled` never fires for tokens made with `fromSupplier(...)` or `fromCompletableFuture(...)`, because those only answer when
+asked. For them, call `models.call(...)` and
+pass the token to the request with `.setCancelToken(token)`. That ends the running request with an exception of the client,
+and Failover4J does not ask the next model. Only a wait between two attempts is not cut short.
 
 ## Leave out slow providers
 

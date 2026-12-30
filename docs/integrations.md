@@ -115,6 +115,8 @@ String answer = models.call(model -> client.chat().completion()
         .model(model).addMessage("user", question).execute().assistantMessage());
 ```
 
+To stop a call from outside, with a `CancellationToken` for example, see [the recipe](recipes.md#cancelled-from-outside).
+
 When streaming with OpenRouter4J 1.x, an interrupted stream may only show up in `onError` of your handler while the call
 itself returns normally. Rethrow it at the end of the lambda.
 

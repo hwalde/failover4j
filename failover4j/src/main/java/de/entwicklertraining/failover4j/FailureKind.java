@@ -29,7 +29,10 @@ public enum FailureKind {
     /** The conversation does not fit into this model's context window. A model with a larger one may still answer. */
     CONTEXT_TOO_LONG(Reaction.NEXT_ROUTE, Blocking.NONE),
 
-    /** This model cannot do what the request asks for, such as tools or images. Another one may. */
+    /**
+     * This model cannot do what the request asks for, such as tools or images, or the provider behind a gateway did not
+     * accept it. Another one may.
+     */
     NOT_SUPPORTED(Reaction.NEXT_ROUTE, Blocking.NONE),
 
     /** The model or its content filter refused to answer. Another model may decide differently. */

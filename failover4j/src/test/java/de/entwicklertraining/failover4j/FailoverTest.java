@@ -225,6 +225,24 @@ class FailoverTest {
     }
 
     @Test
+    void zeroSwitchesPatienceOff() {
+        Failover<String> llm = routes(b -> b.retries(0).patience(Duration.ofHours(1)).patience(Duration.ZERO), "a", "b");
+        assertThatThrownBy(() -> llm.call(failing(Map.of("a", http(503, ""), "b", http(503, "")))))
+                .isInstanceOf(AllRoutesFailedException.class);
+        assertThat(time.naps).isEmpty();
+        assertThatThrownBy(() -> Failover.builder().patience(Duration.ofSeconds(-1))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void whatTheProviderBehindAGatewayRejectsGoesToTheNextRouteOnly() {
+        Failover<String> llm = routes("a", "b");
+        llm.call(failing(Map.of("a", http(400, "{\"error\":{\"message\":\"Provider returned error\",\"code\":400}}"))));
+
+        assertThat(asked).containsExactly("a", "b");
+        assertThat(llm.status().get(0).available()).isTrue();
+    }
+
+    @Test
     void patienceDoesNotWaitForAHuman() {
         Failover<String> llm = routes(b -> b.patience(Duration.ofHours(1)), "a");
         assertThatThrownBy(() -> llm.call(failing(Map.of("a", http(401, "")))))

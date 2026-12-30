@@ -12,6 +12,11 @@ First version.
 - `Failover`: asks the next route when one fails, and decides by the reason whether to repeat, switch or stop.
 - Recognises the errors of OpenAI, Anthropic, Google, Mistral, DeepSeek, OpenRouter, Azure and Bedrock, whichever client
   delivers them.
+- Cancellations and useless answers of other libraries are recognised by the name of the exception, for example those of
+  CancellationToken4J and api-base (OpenRouter4J). An api-base `429` of type `Quota` is an account problem, not a rate limit.
+- OpenRouter's `400` "Provider returned error" asks the next model (`NOT_SUPPORTED`) instead of ending the call: the request was
+  rejected by the provider behind the model, and another model may accept it.
+- `patience(Duration.ZERO)` switches waiting off.
 - Limits of your own per route, `requestsPerMinute` and `tokensPerMinute`: reserve, call, settle.
 - An alert and an event if nobody answers at all.
 - Limits per attempt and in total, for silence in the middle of a stream, cooldowns, accounts shared by several routes, alerts, events, status.

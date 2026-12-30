@@ -8,15 +8,24 @@ import com.google.genai.types.HttpRetryOptions;
 import com.openai.client.okhttp.OpenAIOkHttpClient;
 import com.openai.models.chat.completions.ChatCompletionCreateParams;
 import com.sun.net.httpserver.HttpServer;
+import de.entwicklertraining.api.base.ApiClient;
 import de.entwicklertraining.api.base.ApiClientSettings;
 import de.entwicklertraining.api.base.ApiHttpConfiguration;
+import de.entwicklertraining.cancellation.CancellationException;
+import de.entwicklertraining.cancellation.CancellationTokenSource;
+import de.entwicklertraining.failover4j.Failover;
 import de.entwicklertraining.failover4j.Failure;
 import de.entwicklertraining.failover4j.FailureKind;
 import de.entwicklertraining.openrouter4j.OpenRouterClient;
+import de.entwicklertraining.openrouter4j.chat.completion.OpenRouterChatCompletionResponse;
+import org.json.JSONObject;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.RepeatedTest;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
@@ -36,6 +45,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** The core knows none of these SDKs. It has to understand their exceptions all the same. */
 class SdkTest {
@@ -96,11 +106,62 @@ class SdkTest {
         sdks.put("bedrock", () -> bedrock.converse(c -> c.modelId("m")
                 .messages(m -> m.role("user").content(x -> x.text("hi")))));
 
-        var openRouter = new OpenRouterClient(ApiClientSettings.builder().build(),
-                ApiHttpConfiguration.builder().header("Authorization", "Bearer test").build(), url);
+        var openRouter = openRouter();
         sdks.put("openrouter4j", () -> openRouter.chat().completion().model("m").addMessage("user", "hi")
                 .maxExecutionTimeInSeconds(1).execute());
         return sdks;
+    }
+
+    private static OpenRouterClient openRouter() {
+        return new OpenRouterClient(ApiClientSettings.builder().build(), ApiHttpConfiguration.builder()
+                .header("Authorization", "Bearer test").build(), "http://127.0.0.1:" + server.getAddress().getPort());
+    }
+
+    @Test
+    void knowsTheExceptionsOfApiBase() {
+        assertThat(Failure.of(new CancellationException("Request was canceled")).kind()).isEqualTo(FailureKind.CANCELLED);
+        assertThat(Failure.of(new ApiClient.ApiResponseUnusableException("Unknown tool requested: x")).kind())
+                .isEqualTo(FailureKind.UNUSABLE);
+        assertThat(Failure.of(new ApiClient.ApiResponseUnusableException("Model refused to comply: I cannot help with that")).kind())
+                .isEqualTo(FailureKind.REFUSED);
+        var limit = new ApiClient.HTTP_429_RateLimitOrQuotaException("slow down");
+        assertThat(Failure.of(limit).kind()).isEqualTo(FailureKind.RATE_LIMITED);
+        limit.setType(ApiClient.HTTP_429_RateLimitOrQuotaException.ExceptionType.Quota);
+        assertThat(Failure.of(limit).kind()).isEqualTo(FailureKind.ACCOUNT);
+    }
+
+    /** An error of the provider can arrive with status 200. */
+    @ParameterizedTest
+    @CsvSource({"429, Rate limit exceeded, RATE_LIMITED", "502, Provider returned error, UNAVAILABLE",
+            "402, Insufficient credits, ACCOUNT", "400, maximum context length is 8 tokens, CONTEXT_TOO_LONG",
+            "504, Upstream idle timeout exceeded, TIMEOUT"})
+    void readsErrorsInsideOfAResponseWithStatus200(int code, String message, FailureKind expected) {
+        status = 200;
+        String error = "\"error\":{\"code\":" + code + ",\"message\":\"" + message + "\"}";
+        body = "{" + error + "}";
+        assertThatThrownBy(() -> openRouter().chat().completion().model("m").addMessage("user", "hi").execute())
+                .satisfies(e -> assertThat(Failure.of(e).kind()).as("%s", e).isEqualTo(expected));
+
+        // After a stream it is throwOnError() that says so, with the same exception as for a useless answer.
+        var streamed = new OpenRouterChatCompletionResponse(new JSONObject(body), null);
+        assertThatThrownBy(streamed::throwOnError)
+                .isInstanceOf(ApiClient.ApiResponseUnusableException.class)
+                .satisfies(e -> assertThat(Failure.of(e).kind()).as("%s", e).isEqualTo(expected));
+    }
+
+    @RepeatedTest(5)
+    void aCancelledTokenDoesNotAskTheNextModel() {
+        status = HANGS;
+        body = "";
+        List<String> asked = new ArrayList<>();
+        try (var source = CancellationTokenSource.create(Duration.ofMillis(300))) {
+            assertThatThrownBy(() -> Failover.of("a", "b").call(model -> {
+                asked.add(model);
+                return openRouter().chat().completion().model(model).addMessage("user", "hi")
+                        .setCancelToken(source.getToken()).execute().assistantMessage();
+            })).satisfies(e -> assertThat(Failure.of(e).kind()).as("%s", e).isEqualTo(FailureKind.CANCELLED));   // the class depends on who notices first
+        }
+        assertThat(asked).containsExactly("a");
     }
 
     private record Case(int status, String message, FailureKind expected) {
@@ -115,6 +176,7 @@ class SdkTest {
                 new Case(404, "model_not_found", FailureKind.MODEL_NOT_FOUND),
                 new Case(400, "prompt is too long: 9 tokens > 8 maximum", FailureKind.CONTEXT_TOO_LONG),
                 new Case(400, "Unknown parameter: 'foo'", FailureKind.BAD_REQUEST),
+                new Case(400, "Provider returned error", FailureKind.NOT_SUPPORTED),
                 new Case(500, "Internal server error", FailureKind.UNAVAILABLE),
                 new Case(503, "The model is overloaded", FailureKind.UNAVAILABLE),
                 new Case(HANGS, "", FailureKind.TIMEOUT));

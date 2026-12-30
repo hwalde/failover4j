@@ -331,10 +331,12 @@ public final class Failover<R> {
 
         /**
          * For jobs that nobody is waiting for: if no route answers, but waiting may change that, keep trying for up to
-         * this long instead of giving up. Comes on top of {@link #totalTimeout}. Default: do not wait.
+         * this long instead of giving up. Comes on top of {@link #totalTimeout}. Default: zero, do not wait.
          */
         public Builder<R> patience(Duration patience) {
-            this.patience = positive(patience, "patience");
+            Objects.requireNonNull(patience, "patience");
+            if (patience.isNegative()) throw new IllegalArgumentException("patience must not be negative, but was " + patience);
+            this.patience = patience;
             return this;
         }
 
