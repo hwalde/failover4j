@@ -44,7 +44,12 @@ FailoverChatModel.of(Failover.<ChatModel>builder()
 
 - **Options.** Every model keeps its defaults. What you set per request is applied on top: portable options such as
   `maxTokens` and tools for every model, options of a specific provider for models of that provider.
-  **The model name of a request is ignored**, the route decides about it.
+  **The model name of a request is ignored**, the route decides about it. You get a warning in the log, once per name and
+  `FailoverChatModel`. Not for the name that `OpenAiChatOptions` contains by default (`gpt-5.4-mini` in Spring AI 2.1), because
+  nobody can tell whether you have asked for it. Mind
+  this if the failover is your `@Primary` model: a classifier that asks for a cheap model of its own would silently get the
+  first route. Inject the model itself there, `OpenAiChatModel` for example, or give the task its own order with
+  `FailoverChatModel.of(failover.withRoutes("cheap", "gpt"))`.
 - **Who answered?** `response.getMetadata().get(FailoverChatModel.ROUTE)`
 - **`withCheck`** rejects an answer. The next model gets to see the answer and your objection. Not for streams, your user
   has read them by then.
@@ -74,7 +79,7 @@ ChatModel model = FailoverChatModel.of(openAi, anthropic);
 StreamingChatModel streaming = FailoverStreamingChatModel.of(openAiStreaming, anthropicStreaming);
 ```
 
-- Defaults and listeners of the model that is asked apply. A model name in the request is ignored.
+- Defaults and listeners of the model that is asked apply. A model name in the request is ignored, with a warning in the log.
 - `supportedCapabilities()` returns what *all* models can do. Otherwise JSON schema would vanish exactly when the first
   model fails.
 - The experimental variant of `StreamingChatModel` that returns a `Publisher` is not supported.

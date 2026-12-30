@@ -191,6 +191,18 @@ class DocumentationTest {
         }
     }
 
+    @Test
+    void tellTheUserThatYouAreSwitching() {
+        List<String> hints = new ArrayList<>();
+        Failover<String> llm = Failover.<String>builder().route("a").route("b").retries(0).build();
+        String answer = llm.call((model, attempt) -> {
+            if (attempt.number() > 1) hints.add("That did not work, now asking " + attempt.route() + " …");
+            return model.equals("a") ? "" : "ok";
+        });
+        assertThat(answer).isEqualTo("ok");
+        assertThat(hints).containsExactly("That did not work, now asking b …");
+    }
+
     /** Compiled, not run: needs a real model. */
     static String withToken(Failover<String> models, CancellationToken token, OpenRouterClient client, String question) {
         CompletableFuture<String> answer = models.callAsync(model -> client.chat().completion()

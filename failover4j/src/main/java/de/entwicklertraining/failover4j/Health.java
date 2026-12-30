@@ -260,7 +260,7 @@ final class Health {
         if (!news[0]) return;
         LOG.log(System.Logger.Level.WARNING, "{0}: left out until {1}, {2}: {3}", route.name(), block.until(),
                 block.kind(), block.reason());
-        emit(new FailoverEvent.Blocked(route.name(), block.kind(), block.until()));
+        emit(new FailoverEvent.Blocked(route.name(), block.kind(), block.until(), block.reason()));
     }
 
     private Block load(String key) {

@@ -22,6 +22,7 @@ import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -33,6 +34,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * StreamingChatModel model = FailoverStreamingChatModel.of(openAi, anthropic);
  * }</pre>
  *
+ * <p>A model name in the request is ignored, the route decides about it, and a warning in the log says so.
+ *
  * <p>There is no check for answers here: when a stream has ended, your user has already read it.
  *
  * <p>LangChain4j's experimental variant that returns a {@code Publisher} is not supported.
@@ -40,6 +43,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class FailoverStreamingChatModel implements StreamingChatModel {
 
     private final Failover<StreamingChatModel> models;
+    private final Set<String> ignoredModels = ConcurrentHashMap.newKeySet();
 
     private FailoverStreamingChatModel(Failover<StreamingChatModel> models) {
         this.models = Objects.requireNonNull(models, "models");
@@ -63,6 +67,7 @@ public final class FailoverStreamingChatModel implements StreamingChatModel {
     @Override
     public void chat(ChatRequest request, ChatRequestOptions options, StreamingChatResponseHandler handler) {
         Objects.requireNonNull(handler, "handler");
+        Routes.warnIfTheModelIsIgnored(request, models.routes().get(0).defaultRequestParameters(), models, ignoredModels);
         AtomicBoolean cancelled = new AtomicBoolean();
         models.callAsync((model, attempt) -> {
             Relay relay = new Relay(handler, attempt, cancelled);

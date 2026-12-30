@@ -23,8 +23,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -38,7 +40,10 @@ import java.util.function.Consumer;
  *
  * <p>Every model keeps its own default options. What you set per request (temperature, tools, and so on) is applied on
  * top for whichever model is asked. The model name is the exception: the route decides about it, because
- * {@code gpt-6} means nothing to Anthropic.
+ * {@code gpt-6} means nothing to Anthropic. So do not send requests here that need a certain model, such as a cheap
+ * classifier. They would silently get another one, and all you see is a warning in the log. This happens easily if this
+ * is your {@code @Primary} bean. Inject the model itself in such places. There is no warning for the name that the options
+ * of a provider contain by default, because nobody can tell whether you have asked for it.
  *
  * <p>Streaming switches until the first piece of the answer has arrived. After that nobody can take over.
  */
@@ -49,6 +54,7 @@ public final class FailoverChatModel implements ChatModel {
 
     private final Failover<ChatModel> models;
     private final Consumer<ChatResponse> check;
+    private final Set<String> ignoredModels = ConcurrentHashMap.newKeySet();
 
     private FailoverChatModel(Failover<ChatModel> models, Consumer<ChatResponse> check) {
         this.models = Objects.requireNonNull(models, "models");
@@ -91,6 +97,7 @@ public final class FailoverChatModel implements ChatModel {
 
     @Override
     public ChatResponse call(Prompt prompt) {
+        warnIfTheModelIsIgnored(prompt);
         AtomicReference<Rejected> rejected = new AtomicReference<>();
         return models.call((model, attempt) -> {
             Prompt request = adapt(withFeedback(prompt, rejected.get()), model);
@@ -110,6 +117,7 @@ public final class FailoverChatModel implements ChatModel {
 
     @Override
     public Flux<ChatResponse> stream(Prompt prompt) {
+        warnIfTheModelIsIgnored(prompt);
         return Flux.deferContextual(context -> Flux.create(sink -> {
             CompletableFuture<Boolean> answer = models.callAsync((model, attempt) -> {
                 Prompt request = adapt(prompt, model);
@@ -137,6 +145,29 @@ public final class FailoverChatModel implements ChatModel {
     }
 
     // ---- request ----
+
+    private void warnIfTheModelIsIgnored(Prompt prompt) {
+        String wanted = modelOf(prompt.getOptions());
+        if (wanted == null || wanted.equals(modelOf(models.routes().get(0).getOptions()))
+                || isPreset(prompt.getOptions()) || !ignoredModels.add(wanted)) return;
+        System.getLogger("de.entwicklertraining.failover4j").log(System.Logger.Level.WARNING,
+                "The request asks for the model \"{0}\". That is ignored, because the routes "
+                    + "decide: {1}. If you need exactly this model, call it directly. (Logged once per model name.)", wanted, models);
+    }
+
+    /** {@code OpenAiChatOptions.builder().temperature(0.1).build()} contains a model name that nobody has asked for. */
+    private static boolean isPreset(ChatOptions options) {
+        try {
+            return options.getClass().getMethod("builder").invoke(null) instanceof ChatOptions.Builder<?> untouched
+                    && options.getModel().equals(untouched.build().getModel());
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static String modelOf(ChatOptions options) {
+        return options == null || options.getModel() == null || options.getModel().isBlank() ? null : options.getModel();
+    }
 
     private record Rejected(AssistantMessage answer, String reason) {
     }
@@ -231,9 +262,8 @@ public final class FailoverChatModel implements ChatModel {
     }
 
     private static String nameOf(ChatModel model) {
-        ChatOptions options = model.getOptions();
-        String name = options == null ? null : options.getModel();
-        return name == null || name.isBlank() ? model.getClass().getSimpleName() : name;
+        String name = modelOf(model.getOptions());
+        return name == null ? model.getClass().getSimpleName() : name;
     }
 
     /** Passes a stream on. Holds back everything before the first piece of content, in case the next model has to do it. */

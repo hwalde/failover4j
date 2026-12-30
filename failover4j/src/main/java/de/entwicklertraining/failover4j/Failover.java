@@ -102,6 +102,9 @@ public final class Failover<R> {
      * <p>Null and blank text do not count as an answer. If you cannot use an answer for another reason, throw an
      * {@link UnusableAnswerException} inside the call.
      *
+     * <p>Put the answer into a variable before you print it. {@code System.out.println(models.call(...))} does not compile
+     * ("reference to println is ambiguous"), because Java cannot decide between {@code String} and {@code char[]}.
+     *
      * @throws AllRoutesFailedException if no route answered
      * @throws CallAbortedException     if a checked exception shows that another route would not help. Unchecked ones
      *                                  are thrown as they are
@@ -193,12 +196,16 @@ public final class Failover<R> {
         health.blockByHand(find(route), positive(duration, "duration"));
     }
 
-    /** Asks the route again right away, for example after you topped up the credit. Also unblocks its account. */
+    /**
+     * Asks the route again right away, for example after you topped up the credit. Also unblocks its account. The
+     * successes and failures in {@link #status()} keep counting, so that your metrics do not jump. The measured speed is
+     * forgotten.
+     */
     public void reset(String route) {
         health.reset(find(route));
     }
 
-    /** Asks all routes again right away. */
+    /** Asks all routes again right away, like {@link #reset}. */
     public void resetAll() {
         routes.forEach(health::reset);
     }

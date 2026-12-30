@@ -51,6 +51,15 @@ final class Routes {
                 .build();
     }
 
+    /** @param ignored the names that have been warned about already */
+    static void warnIfTheModelIsIgnored(ChatRequest request, ChatRequestParameters first, Failover<?> models, Set<String> ignored) {
+        String wanted = request.modelName();
+        if (wanted == null || wanted.isBlank() || first != null && wanted.equals(first.modelName()) || !ignored.add(wanted)) return;
+        System.getLogger("de.entwicklertraining.failover4j").log(System.Logger.Level.WARNING,
+                "The request asks for the model \"{0}\". That is ignored, because the routes "
+                    + "decide: {1}. If you need exactly this model, call it directly. (Logged once per model name.)", wanted, models);
+    }
+
     static void requireContent(ChatResponse response) {
         AiMessage message = response == null ? null : response.aiMessage();
         if (message == null) throw new UnusableAnswerException("the response contained no answer");

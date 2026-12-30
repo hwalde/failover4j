@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -29,12 +30,13 @@ import java.util.function.Consumer;
  * }</pre>
  *
  * <p>Default parameters and listeners of the model that is asked apply. A model name in the request is ignored, the
- * route decides about it.
+ * route decides about it, and a warning in the log says so. If a request needs a certain model, call that model directly.
  */
 public final class FailoverChatModel implements ChatModel {
 
     private final Failover<ChatModel> models;
     private final Consumer<ChatResponse> check;
+    private final Set<String> ignoredModels = ConcurrentHashMap.newKeySet();
 
     private FailoverChatModel(Failover<ChatModel> models, Consumer<ChatResponse> check) {
         this.models = Objects.requireNonNull(models, "models");
@@ -66,6 +68,7 @@ public final class FailoverChatModel implements ChatModel {
 
     @Override
     public ChatResponse chat(ChatRequest request, ChatRequestOptions options) {
+        warnIfTheModelIsIgnored(request);
         AtomicReference<Rejected> rejected = new AtomicReference<>();
         return models.call((model, attempt) -> ask(model, request, options, attempt, rejected));
     }
@@ -78,6 +81,7 @@ public final class FailoverChatModel implements ChatModel {
     /** Works for every model, even if it has no asynchronous API itself. */
     @Override
     public CompletableFuture<ChatResponse> chatAsync(ChatRequest request, ChatRequestOptions options) {
+        warnIfTheModelIsIgnored(request);
         AtomicReference<Rejected> rejected = new AtomicReference<>();
         return models.callAsync((model, attempt) -> ask(model, request, options, attempt, rejected));
     }
@@ -85,6 +89,10 @@ public final class FailoverChatModel implements ChatModel {
     @Override
     public CompletableFuture<ChatResponse> doChatAsync(ChatRequest request) {
         return chatAsync(request, ChatRequestOptions.EMPTY);
+    }
+
+    private void warnIfTheModelIsIgnored(ChatRequest request) {
+        Routes.warnIfTheModelIsIgnored(request, models.routes().get(0).defaultRequestParameters(), models, ignoredModels);
     }
 
     private ChatResponse ask(ChatModel model, ChatRequest request, ChatRequestOptions options,

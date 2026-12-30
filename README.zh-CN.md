@@ -20,6 +20,8 @@ String answer = models.call(model -> ask(model, "Which flights leave for Munich 
 
 *路由*（route）就是一个模型或一家服务商，写成你的代码需要的样子。这里它只是一个名字。`ask` 是你自己的代码，里面用 Spring AI、LangChain4j、OpenRouter4J、官方 SDK 还是原生 `HttpClient` 都行。这样调用时，Failover4J 根本看不到你的请求，只看返回了什么。
 
+先把回答存进变量。`System.out.println(models.call(...))` 无法编译（“reference to println is ambiguous”），因为 Java 无法在 `String` 和 `char[]` 之间做出选择。
+
 **[看它以七种方式失败，无需密钥 →](#七种失败方式无需密钥)**
 
 ## 这个循环，你多半也写过
@@ -134,6 +136,8 @@ spring.ai.anthropic.max-retries: 0
 ```
 
 从现在起，你注入的每个 `ChatClient.Builder` 都有了后备。
+
+用哪个模型由路由决定：请求里的模型名会被忽略，并在日志中留下一条警告。如果某处必须使用特定的模型，就在那里直接注入它，例如 `OpenAiChatModel`。
 
 **LangChain4j。** 故障转移*本身就是*一个 `ChatModel`，另外也有 `StreamingChatModel`。
 

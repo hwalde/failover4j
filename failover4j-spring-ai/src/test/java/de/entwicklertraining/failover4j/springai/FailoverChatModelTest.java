@@ -26,6 +26,11 @@ import reactor.core.Disposable;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.logging.SimpleFormatter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -142,6 +147,47 @@ class FailoverChatModelTest {
 
         assertThat(provider.requests.get("openai")).contains("\"gpt\"", "77").doesNotContain("something else");
         assertThat(provider.requests.get("anthropic")).contains("\"claude\"", "\"max_tokens\":77");
+    }
+
+    @Test
+    void warnsOnceIfARequestWantsAnotherModel() {
+        FailoverChatModel llm = FailoverChatModel.of(openAi, anthropic);
+        assertThat(warningsDuring(() -> {
+            llm.call(new Prompt("hi"));
+            llm.call(new Prompt("hi", ChatOptions.builder().temperature(0.1).build()));
+            llm.call(new Prompt("hi", OpenAiChatOptions.builder().temperature(0.1).build()));
+            ChatClient.create(llm).prompt("hi").call().content();
+            llm.call(new Prompt("hi", ChatOptions.builder().model("gpt").build()));
+        })).as("nobody asked for another model").isEmpty();
+        assertThat(warningsDuring(() -> {
+            llm.call(new Prompt("hi", ChatOptions.builder().model("cheap").build()));
+            llm.stream(new Prompt("hi", OpenAiChatOptions.builder().model("cheap").build())).blockLast();
+        })).singleElement().asString().contains("\"cheap\"", "Failover[gpt, claude]");
+    }
+
+    private static List<String> warningsDuring(Runnable work) {
+        List<String> warnings = new CopyOnWriteArrayList<>();
+        Handler handler = new Handler() {
+            @Override
+            public void publish(LogRecord entry) {
+                String text = new SimpleFormatter().formatMessage(entry);
+                if (entry.getLevel() == Level.WARNING && text.contains("ignored")) warnings.add(text);
+            }
+
+            @Override
+            public void flush() { }
+
+            @Override
+            public void close() { }
+        };
+        Logger logger = Logger.getLogger("de.entwicklertraining.failover4j");
+        logger.addHandler(handler);
+        try {
+            work.run();
+        } finally {
+            logger.removeHandler(handler);
+        }
+        return warnings;
     }
 
     @Test

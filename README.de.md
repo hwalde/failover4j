@@ -22,6 +22,9 @@ Eine *Route* ist ein Modell oder ein Anbieter, in der Form, die dein Code brauch
 dein Code. Darin steckt Spring AI, LangChain4j, OpenRouter4J, ein offizielles SDK oder ein einfacher `HttpClient`.
 So aufgerufen bekommt Failover4J deine Anfrage nie zu sehen. Es schaut sich nur an, was zurückkommt.
 
+Leg die Antwort zuerst in eine Variable. `System.out.println(models.call(...))` kompiliert nicht („reference to println is
+ambiguous“): Java kann sich nicht zwischen `String` und `char[]` entscheiden.
+
 **[Sieh dir sieben Arten zu scheitern an, ohne Schlüssel →](#sieben-arten-zu-scheitern-ohne-schlüssel)**
 
 ## Diese Schleife hast du wahrscheinlich schon selbst geschrieben
@@ -144,7 +147,9 @@ spring.ai.openai.chat.max-retries: 0                   # das macht schon Failove
 spring.ai.anthropic.max-retries: 0
 ```
 
-Jeder `ChatClient.Builder`, den du dir geben lässt, hat jetzt einen Ersatz in der Hinterhand.
+Jeder `ChatClient.Builder`, den du dir geben lässt, hat jetzt einen Ersatz in der Hinterhand. Über das Modell entscheiden die
+Routen: Ein Modellname in der Anfrage wird ignoriert, mit einer Warnung im Log. Braucht eine Stelle ein bestimmtes Modell, lass
+dir dort zum Beispiel das `OpenAiChatModel` geben.
 
 **LangChain4j.** Das Failover *ist* ein `ChatModel`, und ein `StreamingChatModel` gibt es auch.
 

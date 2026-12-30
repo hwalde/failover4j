@@ -225,6 +225,18 @@ class FailoverTest {
     }
 
     @Test
+    void aBlockSaysWhyAndAResetKeepsTheNumbers() {
+        Failover<String> llm = routes(b -> b.retries(0), "a", "b");
+        llm.call(failing(Map.of("a", http(503, "down"))));
+        assertThat(events).filteredOn(FailoverEvent.Blocked.class::isInstance).singleElement()
+                .satisfies(e -> assertThat(((FailoverEvent.Blocked) e).reason()).contains("down"));
+
+        llm.resetAll();
+        assertThat(llm.status().get(0).available()).isTrue();
+        assertThat(llm.status().get(0).failures()).isEqualTo(1);
+    }
+
+    @Test
     void zeroSwitchesPatienceOff() {
         Failover<String> llm = routes(b -> b.retries(0).patience(Duration.ofHours(1)).patience(Duration.ZERO), "a", "b");
         assertThatThrownBy(() -> llm.call(failing(Map.of("a", http(503, ""), "b", http(503, "")))))

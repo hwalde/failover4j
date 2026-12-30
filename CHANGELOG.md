@@ -16,6 +16,8 @@ First version.
   CancellationToken4J and api-base (OpenRouter4J). An api-base `429` of type `Quota` is an account problem, not a rate limit.
 - OpenRouter's `400` "Provider returned error" asks the next model (`NOT_SUPPORTED`) instead of ending the call: the request was
   rejected by the provider behind the model, and another model may accept it.
+- `FailoverEvent.Blocked` says why, with `reason()`.
+- The adapters warn in the log if a request asks for a model of its own, because the routes decide about that.
 - `patience(Duration.ZERO)` switches waiting off.
 - Limits of your own per route, `requestsPerMinute` and `tokensPerMinute`: reserve, call, settle.
 - An alert and an event if nobody answers at all.

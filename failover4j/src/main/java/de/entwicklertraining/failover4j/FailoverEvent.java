@@ -19,8 +19,8 @@ public sealed interface FailoverEvent {
             implements FailoverEvent {
     }
 
-    /** From now on the route is left out. */
-    record Blocked(String route, FailureKind kind, Instant until) implements FailoverEvent {
+    /** From now on the route is left out. {@code reason} is the message of the failure behind it. */
+    record Blocked(String route, FailureKind kind, Instant until, String reason) implements FailoverEvent {
     }
 
     /** A route that had been blocked works again. */

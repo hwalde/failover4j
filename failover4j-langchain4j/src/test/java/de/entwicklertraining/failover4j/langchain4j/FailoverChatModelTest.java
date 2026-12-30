@@ -29,6 +29,11 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.logging.SimpleFormatter;
 import java.util.concurrent.ExecutionException;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -118,6 +123,46 @@ class FailoverChatModelTest {
                 .modelName("gpt-something").temperature(0.3).build());
         assertThat(provider.requests.get("openai")).contains("\"gpt\"").doesNotContain("gpt-something");
         assertThat(provider.requests.get("anthropic")).contains("\"claude\"", "0.3").doesNotContain("gpt-something");
+    }
+
+    @Test
+    void warnsOnceIfARequestWantsAnotherModel() {
+        FailoverChatModel llm = FailoverChatModel.of(openAi, anthropic);
+        ChatRequest.Builder request = ChatRequest.builder().messages(UserMessage.from("hi"));
+        assertThat(warningsDuring(() -> {
+            llm.chat("hi");
+            llm.chat(request.temperature(0.1).build());
+            llm.chat(request.modelName("gpt").build());
+        })).as("nobody asked for another model").isEmpty();
+        assertThat(warningsDuring(() -> {
+            llm.chat(request.modelName("cheap").build());
+            llm.chatAsync(request.build()).join();
+        })).singleElement().asString().contains("\"cheap\"", "Failover[gpt, claude]");
+    }
+
+    private static List<String> warningsDuring(Runnable work) {
+        List<String> warnings = new CopyOnWriteArrayList<>();
+        Handler handler = new Handler() {
+            @Override
+            public void publish(LogRecord entry) {
+                String text = new SimpleFormatter().formatMessage(entry);
+                if (entry.getLevel() == Level.WARNING && text.contains("ignored")) warnings.add(text);
+            }
+
+            @Override
+            public void flush() { }
+
+            @Override
+            public void close() { }
+        };
+        Logger logger = Logger.getLogger("de.entwicklertraining.failover4j");
+        logger.addHandler(handler);
+        try {
+            work.run();
+        } finally {
+            logger.removeHandler(handler);
+        }
+        return warnings;
     }
 
     @Test

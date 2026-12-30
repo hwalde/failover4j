@@ -172,6 +172,22 @@ asked. For them, call `models.call(...)` and
 pass the token to the request with `.setCancelToken(token)`. That ends the running request with an exception of the client,
 and Failover4J does not ask the next model. Only a wait between two attempts is not cut short.
 
+## Tell the user that you are switching
+
+The lambda runs once per attempt and knows which one it is. So a hint in the chat needs no event:
+
+```java
+String answer = llm.call((model, attempt) -> {
+    if (attempt.number() > 1) chat.hint("That did not work, now asking " + attempt.route() + " …");
+    return ask(model, question);
+});
+```
+
+An attempt can also be a repetition on the same route. Compare `attempt.route()` with the previous one if you only want to
+announce a change. Routes that are blocked at the moment are left out without an attempt. Who answered in the end, and what
+went wrong before, is in `llm.callForResult(...)`. The events of `onEvent` are for metrics: they do not say which call
+they belong to.
+
 ## Leave out slow providers
 
 ```java

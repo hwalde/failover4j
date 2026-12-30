@@ -21,6 +21,9 @@ String answer = models.call(model -> ask(model, "Which flights leave for Munich 
 A *route* is a model or a provider, in whatever form your code needs it. Here it is just a name. `ask` is your code. It can use Spring AI, LangChain4j, OpenRouter4J, an official SDK or a plain `HttpClient`.
 Called like this, Failover4J never sees your request. It only looks at what comes back.
 
+Put the answer into a variable first. `System.out.println(models.call(...))` does not compile ("reference to println is
+ambiguous"): Java cannot decide between `String` and `char[]`.
+
 **[Watch it fail in seven ways, without a key →](#seven-ways-to-fail-without-a-key)**
 
 ## You have probably written this loop yourself
@@ -143,7 +146,8 @@ spring.ai.openai.chat.max-retries: 0                   # Failover4J does that al
 spring.ai.anthropic.max-retries: 0
 ```
 
-Every `ChatClient.Builder` you inject now has a fallback.
+Every `ChatClient.Builder` you inject now has a fallback. The routes decide about the model: a model name in a request is
+ignored, with a warning in the log. If a place needs a certain model, inject `OpenAiChatModel` there, for example.
 
 **LangChain4j.** The failover *is* a `ChatModel`, and there is a `StreamingChatModel`, too.
 
