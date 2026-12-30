@@ -57,6 +57,7 @@ class FailureTest {
             # Gemini: the limit per minute sounds like an empty wallet, but is none
             429 | You exceeded your current quota, please check your plan and billing details. Please retry in 30.5s. RESOURCE_EXHAUSTED | RATE_LIMITED
             402 | Your prepayment credits are depleted                                                | ACCOUNT
+            403 | Org member budget limit exceeded (weekly limit)                                     | ACCOUNT
             400 | API key not valid. Please pass a valid API key.                                     | ACCOUNT
             400 | Please pass a valid API key                                                         | ACCOUNT
             400 | User location is not supported for the API use                                      | ACCOUNT

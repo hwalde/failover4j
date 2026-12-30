@@ -122,8 +122,13 @@ String answer = models.call(model -> client.chat().completion()
 
 To stop a call from outside, with a `CancellationToken` for example, see [the recipe](recipes.md#cancelled-from-outside).
 
-When you stream, an interrupted stream only shows up in `onError` of your handler, while `execute()` returns normally. Keep
-the error and rethrow it at the end of the lambda. Tested with OpenRouter4J 2.1.0.
+**When you stream**, errors before the first token are thrown by `execute()`, as always. Errors after that are not, so ask
+for them at the end of the lambda (tested with OpenRouter4J 2.1.0):
+
+- **The connection breaks off.** Only `onError` of your handler hears of it. Keep the error and rethrow it.
+- **OpenRouter sends an error inside the stream**, for example because the provider went away. With tools,
+  `execute().throwOnError()` throws it. In a chat without tools it can get lost, and the answer just ends early. With `messages()` and
+  `responses()` it arrives in `onData` as JSON with an `error`.
 
 ## Official SDKs
 

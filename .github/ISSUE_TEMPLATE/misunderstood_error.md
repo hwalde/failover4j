@@ -9,7 +9,7 @@ labels: classification
 ```
 ```
 
-**Provider and client**, with version (for example Mistral through LangChain4j 1.25.0).
+**Provider and client**, with version (for example Mistral through LangChain4j 1.26.0).
 
 **What Failover4J made of it** (`System.out.println(Failure.of(exception))`):
 

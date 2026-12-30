@@ -18,6 +18,8 @@ import de.entwicklertraining.failover4j.Failure;
 import de.entwicklertraining.failover4j.FailureKind;
 import de.entwicklertraining.api.base.streaming.StreamingResponseHandler;
 import de.entwicklertraining.openrouter4j.OpenRouterClient;
+import de.entwicklertraining.openrouter4j.OpenRouterToolDefinition;
+import de.entwicklertraining.openrouter4j.OpenRouterToolResult;
 import de.entwicklertraining.openrouter4j.chat.completion.OpenRouterChatCompletionResponse;
 import org.json.JSONObject;
 import org.junit.jupiter.api.AfterAll;
@@ -143,7 +145,7 @@ class SdkTest {
         assertThatThrownBy(() -> openRouter().chat().completion().model("m").addMessage("user", "hi").execute())
                 .satisfies(e -> assertThat(Failure.of(e).kind()).as("%s", e).isEqualTo(expected));
 
-        // After a stream it is throwOnError() that says so, with the same exception as for a useless answer.
+        // After a stream with tools it is throwOnError() that says so, with the same exception as for a useless answer.
         var streamed = new OpenRouterChatCompletionResponse(new JSONObject(body), null);
         assertThatThrownBy(streamed::throwOnError)
                 .isInstanceOf(ApiClient.ApiResponseUnusableException.class)
@@ -167,28 +169,53 @@ class SdkTest {
         }
     }
 
-    /** docs/integrations.md tells people to rethrow what onError got. If this fails, that advice is outdated. */
+    /** What docs/integrations.md says about streams with OpenRouter4J. If one of these fails, that advice is outdated. */
     @Test
-    void openRouter4JReportsAnInterruptedStreamOnlyToTheHandler() {
-        status = 200;
-        body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"}}]}\n\n";   // and no [DONE]
-        List<Throwable> errors = new ArrayList<>();
-        openRouter().chat().completion().model("m").addMessage("user", "hi").stream(new StreamingResponseHandler<String>() {
-            @Override
-            public void onData(String data) {
-            }
-
-            @Override
-            public void onComplete() {
-            }
-
-            @Override
-            public void onError(Throwable error) {
-                errors.add(error);
-            }
-        }).execute();
-        assertThat(errors).singleElement()
+    void openRouter4JReportsABrokenStreamOnlyToTheHandler() {
+        var heard = new Heard();
+        stream("", false, heard);   // no [DONE]
+        assertThat(heard.errors).singleElement()
                 .satisfies(e -> assertThat(Failure.of(e).kind()).as("%s", e).isEqualTo(FailureKind.UNAVAILABLE));
+    }
+
+    @Test
+    void openRouter4JReportsAnErrorInsideTheStreamOnlyWithTools() {
+        String error = "data: {\"error\":{\"code\":429,\"message\":\"Rate limit exceeded\"},"
+                + "\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":\"error\"}]}\n\ndata: [DONE]\n\n";
+        var heard = new Heard();
+        assertThatThrownBy(() -> stream(error, true, heard).throwOnError())
+                .satisfies(e -> assertThat(Failure.of(e).kind()).as("%s", e).isEqualTo(FailureKind.RATE_LIMITED));
+        assertThat(stream(error, false, heard).hasError()).isFalse();
+        assertThat(heard.errors).isEmpty();
+    }
+
+    private static OpenRouterChatCompletionResponse stream(String rest, boolean tools, Heard heard) {
+        status = 200;
+        body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"}}]}\n\n" + rest;
+        var request = openRouter().chat().completion().model("m").addMessage("user", "hi");
+        if (tools) {
+            request.addTool(OpenRouterToolDefinition.builder("clock").description("Says the time")
+                    .callback(context -> OpenRouterToolResult.of(new JSONObject().put("time", "noon"))).build());
+        }
+        return request.stream(heard).execute();
+    }
+
+    private static class Heard implements StreamingResponseHandler<String> {
+
+        final List<Throwable> errors = new ArrayList<>();
+
+        @Override
+        public void onData(String data) {
+        }
+
+        @Override
+        public void onComplete() {
+        }
+
+        @Override
+        public void onError(Throwable error) {
+            errors.add(error);
+        }
     }
 
     @RepeatedTest(5)

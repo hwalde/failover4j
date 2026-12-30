@@ -49,7 +49,7 @@ final class Classifier {
             "insufficient_quota", "insufficient balance", "insufficient credits", "insufficient_balance",
             "credit balance is too low", "requires more credits", "billing_hard_limit", "billing_error",
             "billing hard limit", "\"billing_", "payment_required", "credit_balance_exhausted", "no credits remaining",
-            "out of credits", "key limit exceeded", "monthly limit", "spending limit", "spend limit", "spend_limit",
+            "out of credits", "key limit exceeded", "monthly limit", "spending limit", "budget limit exceeded", "spend limit", "spend_limit",
             "usage_limit_exceeded", "usage limits", "invalid api key", "invalid_api_key", "incorrect api key", "api key not valid", "valid api key",
             "api_key_invalid", "invalid x-api-key", "authentication_error", "no auth credentials",
             "user not found", "unsupported_country_region_territory", "user location is not supported",
