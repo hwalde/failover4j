@@ -10,17 +10,6 @@ releases nothing.
 - a GPG key whose public half is on a key server (`gpg --list-secret-keys`)
 - the server `central` with a token from <https://central.sonatype.com/account> in `~/.m2/settings.xml`
 
-## Before the first release (0.1.0)
-
-The version is already set, so of step 1 below only `project.build.outputTimestamp` is left. In addition:
-
-1. Make the repository public, because the POMs and the READMEs link to it:
-   `gh repo edit hwalde/failover4j --visibility public --accept-visibility-change-consequences`.
-   The history, the issues and the logs of the CI become public with it.
-2. Remove the note "not on Maven Central yet" (the block that starts with `>` above the dependency) from `README.md`,
-   `README.de.md` and `README.zh-CN.md`, and the sentence "If Maven cannot find version 0.1.0 …" from step 3.1 of
-   `SETUP_WITH_AGENT.md`.
-
 ## Every release
 
 1. Set the version, here 0.2.0: `mvn versions:set -DnewVersion=0.2.0 -DgenerateBackupPoms=false`. Then by hand, because

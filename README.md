@@ -109,9 +109,6 @@ mvn -q -pl failover4j-examples exec:java -Dexample=situations.WhenYourApiKeyExpi
 
 ## Use it with what you have
 
-> Failover4J is not on Maven Central yet. Until the first release, `mvn install -DskipTests` in a checkout puts version `0.1.0` into
-> your local repository.
-
 ```xml
 <dependency>
     <groupId>de.entwicklertraining</groupId>

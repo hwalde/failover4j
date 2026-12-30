@@ -99,8 +99,6 @@ mvn -q -pl failover4j-examples exec:java -Dexample=situations.WhenYourApiKeyExpi
 
 ## 搭配你现有的技术栈
 
-> Failover4J 尚未发布到 Maven Central。首次发布之前，在本地检出的代码里执行 `mvn install -DskipTests` 会把 `0.1.0` 版本装进你的本地仓库。
-
 ```xml
 <dependency>
     <groupId>de.entwicklertraining</groupId>

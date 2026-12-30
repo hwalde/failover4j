@@ -27,8 +27,7 @@ Only what you cannot find out. Usually:
 ## 3. Build
 
 1. Add the dependency: `failover4j-spring-ai` for Spring AI, `failover4j-langchain4j` for LangChain4j, `failover4j` for
-   everything else. If Maven cannot find version 0.1.0, it has not been released yet: clone the repository and run
-   `mvn install -DskipTests`.
+   everything else.
 2. Create **one** instance for the application, as a bean or a singleton. Name the routes.
 3. Set `account(...)` for routes that share a key.
 4. Set `attemptTimeout` and `totalTimeout` according to the answers from step 2.
