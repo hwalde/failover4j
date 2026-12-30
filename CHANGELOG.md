@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 
 ## Unreleased
 
-## 0.1.0 - 2026-12-30
+## 0.1.0 - 2027-01-01
 
 First version.
 
