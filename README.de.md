@@ -110,9 +110,6 @@ mvn -q -pl failover4j-examples exec:java -Dexample=situations.WhenYourApiKeyExpi
 
 ## Mit dem, was du schon hast
 
-> Version `0.1.0` kommt am 1. Januar 2027 auf Maven Central. Bis dahin bringt `mvn install -DskipTests` in einem
-> Checkout sie in dein lokales Repository.
-
 ```xml
 <dependency>
     <groupId>de.entwicklertraining</groupId>

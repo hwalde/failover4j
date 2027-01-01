@@ -99,8 +99,6 @@ mvn -q -pl failover4j-examples exec:java -Dexample=situations.WhenYourApiKeyExpi
 
 ## 搭配你现有的技术栈
 
-> `0.1.0` 版本将于 2027 年 1 月 1 日发布到 Maven Central。在此之前，在本地检出的代码里执行 `mvn install -DskipTests` 会把它装进你的本地仓库。
-
 ```xml
 <dependency>
     <groupId>de.entwicklertraining</groupId>
