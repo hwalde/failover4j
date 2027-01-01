@@ -69,8 +69,8 @@ at all.
 The last row matters more than it looks. If you block a provider because of your own typo, it is gone for all your other
 users, too.
 
-The status code alone cannot tell these apart, so Failover4J reads the text as well. Anthropic reports an empty wallet
-as `400`. Gemini reports a wrong key as `400`, and its ordinary per-minute limit as "You exceeded your current quota,
+The status code alone cannot tell these apart, so Failover4J reads the text as well. Anthropic reports a spend limit
+you set yourself as `400`. Gemini reports a wrong key as `400`, and its ordinary per-minute limit as "You exceeded your current quota,
 please check your plan and billing details", which sounds like an empty wallet and is none.
 [All reasons and how they are recognised →](docs/failures.md)
 

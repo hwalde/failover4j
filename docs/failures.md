@@ -79,8 +79,11 @@ System.out.println(Failure.of(exception));
 | Provider | It says | It means |
 |---|---|---|
 | Gemini | `429` "You exceeded your current quota, please check your plan and billing details" | too many requests per minute, wait |
-| OpenAI | `429` "You exceeded your current quota" with `insufficient_quota` | no money, waiting is pointless |
-| Anthropic | `400` "Your credit balance is too low" | no money, although 400 looks like your bug |
+| OpenAI | `429` with the code `credit_balance_exhausted`, in older answers "You exceeded your current quota" with `insufficient_quota` | no money, waiting is pointless |
+| OpenAI | `429` with a code like `project_spend_limit_exceeded` | a spend limit is reached, waiting is pointless |
+| Anthropic | `400` "You have reached your specified API usage limits" | the spend limit you set yourself is reached, although 400 looks like your bug |
+| Anthropic | `429` with `enforced_spend_limit_reached` | the monthly cap of your account is reached, not a rate limit |
+| Anthropic | `400` "Your credit balance is too low" | no money. Users report this one, the documentation only lists `402` `billing_error` |
 | Gemini | `400` "API key not valid" | wrong key, although 400 looks like your bug |
 | Bedrock | "Too many tokens, please wait" | rate limit, not a long prompt |
 | OpenRouter | `403` "Key limit exceeded" | the budget of the key is used up |

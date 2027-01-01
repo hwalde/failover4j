@@ -62,7 +62,7 @@ for (var model : models) {
 
 最后一行比看上去更重要。如果因为你自己的笔误就把某家服务商屏蔽掉，那你的其他所有用户也都用不了它了。
 
-光看状态码分不清这些情况，所以 Failover4J 还会读错误文本。Anthropic 用 `400` 表示余额用完。Gemini 用 `400` 表示密钥错误，而它普通的每分钟限流写的却是“You exceeded your current quota, please check your plan and billing details”，听着像是没钱了，其实不是。
+光看状态码分不清这些情况，所以 Failover4J 还会读错误文本。Anthropic 用 `400` 表示你自己设置的消费上限已用完。Gemini 用 `400` 表示密钥错误，而它普通的每分钟限流写的却是“You exceeded your current quota, please check your plan and billing details”，听着像是没钱了，其实不是。
 [全部失败原因及识别方式 →](docs/failures.md)（英文）
 
 ## 七种失败方式，无需密钥

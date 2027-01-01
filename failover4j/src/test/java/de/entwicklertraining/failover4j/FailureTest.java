@@ -36,6 +36,11 @@ class FailureTest {
             429 | Rate limit reached for requests                                                     | RATE_LIMITED
             429 | {"error":{"message":"You exceeded your current quota","code":"insufficient_quota"}} | ACCOUNT
             429 | {"error":{"code":"organization_usage_limit_exceeded"}}                              | ACCOUNT
+            429 | {"error":{"type":"insufficient_quota","code":"credit_balance_exhausted"}}           | ACCOUNT
+            429 | {"error":{"code":"organization_spend_limit_exceeded"}}                              | ACCOUNT
+            429 | {"error":{"code":"project_spend_limit_exceeded"}}                                   | ACCOUNT
+            429 | {"error":{"code":"api_key_spend_limit_exceeded"}}                                   | ACCOUNT
+            429 | {"error":{"type":"rate_limit_error","code":"slow_down"}}                            | RATE_LIMITED
             429 | You have no credits remaining.                                                       | ACCOUNT
             401 | Incorrect API key provided                                                          | ACCOUNT
             403 | {"error":{"code":"unsupported_country_region_territory"}}                           | ACCOUNT
@@ -47,6 +52,8 @@ class FailureTest {
             # Anthropic
             429 | {"type":"error","error":{"type":"rate_limit_error"}}                                | RATE_LIMITED
             429 | {"error":{"type":"rate_limit_error","details":{"error_code":"enforced_spend_limit_reached"}}} | ACCOUNT
+            429 | {"error":{"type":"rate_limit_error","details":{"error_code":"ramp_limit_exceeded"}}} | RATE_LIMITED
+            402 | {"error":{"type":"billing_error"}}                                                  | ACCOUNT
             400 | Your credit balance is too low to access the Anthropic API                          | ACCOUNT
             400 | You have reached your specified API usage limits                                    | ACCOUNT
             404 | {"error":{"type":"not_found_error","message":"model: claude-3 was not found"}}      | MODEL_NOT_FOUND

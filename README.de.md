@@ -70,8 +70,8 @@ bekommst ihn auch, wenn gar niemand mehr antwortet.
 Die letzte Zeile ist wichtiger, als sie aussieht. Sperrst du einen Anbieter wegen deines eigenen Tippfehlers, fehlt er auch
 allen anderen Benutzern.
 
-Am Statuscode allein erkennst du diese Fälle nicht. Deshalb liest Failover4J auch den Text. Anthropic meldet ein leeres
-Guthaben als `400`. Gemini meldet einen falschen Schlüssel als `400`, und sein ganz normales Limit pro Minute heißt dort „You
+Am Statuscode allein erkennst du diese Fälle nicht. Deshalb liest Failover4J auch den Text. Anthropic meldet dein
+selbst gesetztes Ausgabenlimit als `400`. Gemini meldet einen falschen Schlüssel als `400`, und sein ganz normales Limit pro Minute heißt dort „You
 exceeded your current quota, please check your plan and billing details“. Das klingt nach leerem Konto und ist keins.
 [Alle Gründe und woran sie erkannt werden (englisch) →](docs/failures.md)
 
